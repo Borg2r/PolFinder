@@ -37,7 +37,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)
-          build_type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null || echo "av")
+          # Uten Pages svarer API-et 404, og gh skriver da feilmeldingen til stdout.
+          if ! build_type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null); then
+            build_type="ikke slått på"
+          fi
           on_default=false
           if [ "$GITHUB_REF_NAME" = "$default_branch" ]; then on_default=true; fi
           deploy=false

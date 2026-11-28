@@ -43,8 +43,18 @@ async function readPrevious() {
   }
 }
 
+// De offentlige Overpass-tjenerne avviser forespørsler uten en beskrivende User-Agent,
+// og ber om en pause før nytt forsøk når de er opptatt. Sett gjerne
+// OVERPASS_USER_AGENT til noe med en kontaktadresse.
+const userAgent = process.env.OVERPASS_USER_AGENT || 'vinmonopol-butikkliste/1.0 (ukentlig oppdatering av butikkliste)';
+
 const previous = await readPrevious();
-const elements = await runOverpass(countryQuery(), { timeoutMs: 180_000 });
+const elements = await runOverpass(countryQuery(), {
+  timeoutMs: 120_000,
+  rounds: 3,
+  pauseMs: 45_000,
+  headers: { 'User-Agent': userAgent, Accept: 'application/json' },
+});
 const stores = normalizeElements(elements);
 
 const named = stores.filter((s) => s.name !== 'Vinmonopolet').length;

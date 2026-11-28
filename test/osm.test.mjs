@@ -13,6 +13,12 @@ test('storeName bygger et lesbart navn', () => {
   assert.equal(storeName({ name: 'Vinmonopolet - Ski' }), 'Vinmonopolet Ski');
   assert.equal(storeName({ name: 'Molde Vinmonopolet' }), 'Vinmonopolet Molde');
   assert.equal(storeName({ name: 'AS Vinmonopolet' }), 'Vinmonopolet');
+  assert.equal(storeName({ name: 'Vinmonopolet A/S' }), 'Vinmonopolet');
+  // «as» inni eller sist i et stedsnavn skal ikke forveksles med selskapsformen.
+  assert.equal(storeName({ name: 'Vinmonopolet Thomas Heftyes gate' }), 'Vinmonopolet Thomas Heftyes gate');
+  assert.equal(storeName({ name: 'Vinmonopolet Karmøy Oasen' }), 'Vinmonopolet Karmøy Oasen');
+  assert.equal(storeName({ name: 'Vinmonopolet Ås' }), 'Vinmonopolet Ås');
+  assert.equal(storeName({ name: 'Vinmonopolet Holmlia', alt_name: 'Vinmonopolet Oslo, Holmlia', branch: 'Holmlia' }), 'Vinmonopolet Holmlia');
   assert.equal(storeName({ name: 'Vinmonopolet' }), 'Vinmonopolet');
   assert.equal(storeName({ name: 'Polet', brand: 'Vinmonopolet' }), 'Vinmonopolet');
   assert.equal(storeName({}), 'Vinmonopolet');
@@ -62,6 +68,32 @@ test('normalizeElements slår sammen dubletter og beholder den med mest informas
   assert.equal(stores[0].id, 'n11');
 });
 
+test('normalizeElements kjenner igjen butikker på merkevare-ID og butikknummer', () => {
+  const stores = normalizeElements([
+    node(20, 63.73, 8.83, { shop: 'alcohol', name: 'Polet', 'brand:wikidata': 'Q1740534' }),
+    node(21, 59.83, 10.8, { shop: 'alcohol', name: 'Holmlia', 'ref:vinmonopolet': '122' }),
+    node(22, 59.9, 10.7, { shop: 'alcohol', name: 'Annet utsalg', 'brand:wikidata': 'Q999' }),
+    node(23, 59.9, 10.72, { 'disused:shop': 'alcohol', name: 'Vinmonopolet Gamle', 'ref:vinmonopolet': '7' }),
+  ]);
+  assert.deepEqual(stores.map((s) => s.id), ['n20', 'v122']);
+});
+
+test('normalizeElements bruker butikknummeret til å skille og slå sammen', () => {
+  const stores = normalizeElements([
+    // Samme butikk som punkt og som rom i et kjøpesenter, 120 m fra hverandre i kartet.
+    node(30, 59.83, 10.8, { shop: 'alcohol', name: 'Vinmonopolet Holmlia', branch: 'Holmlia', 'ref:vinmonopolet': '122' }),
+    way(31, 59.8309, 10.8011, { shop: 'alcohol', name: 'Vinmonopolet Holmlia', branch: 'Holmlia', 'ref:vinmonopolet': '122' }),
+    // To ulike butikker i samme kvartal (30 m): begge beholdes fordi numrene er ulike.
+    node(32, 59.9127, 10.7522, { shop: 'alcohol', name: 'Vinmonopolet Oslo City', branch: 'Oslo City', 'ref:vinmonopolet': '114' }),
+    node(33, 59.9129, 10.7525, { shop: 'alcohol', name: 'Vinmonopolet Byporten', branch: 'Byporten', 'ref:vinmonopolet': '301' }),
+    // Uten nummer avgjør avstanden: 60 m fra Byporten regnes som samme butikk.
+    way(34, 59.9133, 10.7531, { shop: 'alcohol', name: 'Vinmonopolet' }),
+  ]);
+  assert.deepEqual(stores.map((s) => s.id), ['v301', 'v122', 'v114']);
+  assert.deepEqual(stores.map((s) => s.name), ['Vinmonopolet Byporten', 'Vinmonopolet Holmlia', 'Vinmonopolet Oslo City']);
+  assert.equal('ref' in stores[0], false, 'hjelpefeltet ref skal ikke havne i butikkfila');
+});
+
 test('normalizeElements tåler tomt og ugyldig inndata', () => {
   assert.deepEqual(normalizeElements([]), []);
   assert.deepEqual(normalizeElements(undefined), []);
@@ -70,34 +102,63 @@ test('normalizeElements tåler tomt og ugyldig inndata', () => {
 
 test('spørringene avgrenser til Norge eller en radius', () => {
   const country = countryQuery();
-  assert.match(country, /area\["ISO3166-1"="NO"\]\[admin_level=2\]->\.no;/);
-  assert.match(country, /nwr\["shop"\]\["brand"~"vinmonopolet",i\]\(area\.no\);/);
+  assert.match(country, /^\[out:json\]\[timeout:90\]\[bbox:57\.5,4\.0,71\.5,31\.8\];/);
+  assert.match(country, /nwr\["shop"\]\["brand:wikidata"="Q1740534"\];/);
+  assert.match(country, /nwr\["shop"\]\["ref:vinmonopolet"\];/);
+  assert.match(country, /nwr\["shop"\]\["brand"~"vinmonopolet",i\];/);
   assert.match(country, /out center tags;$/);
 
   const around = aroundQuery(59.91391234, 10.75221234, 150_000);
-  assert.match(around, /\(around:150000,59\.91391,10\.75221\)/);
-  assert.doesNotMatch(around, /area/);
+  assert.match(around, /nwr\["shop"\]\["name"~"vinmonopolet",i\]\(around:150000,59\.91391,10\.75221\);/);
+  assert.doesNotMatch(around, /bbox/);
 });
 
-const jsonResponse = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const response = (body, status = 200) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  text: async () => (typeof body === 'string' ? body : JSON.stringify(body)),
+});
 
 test('runOverpass prøver neste tjener når den første feiler', async () => {
   const calls = [];
   const fetchImpl = async (url, options) => {
-    calls.push({ url, body: String(options.body) });
-    if (calls.length === 1) return jsonResponse({}, 504);
-    return jsonResponse({ elements: [node(1, 60, 10, { shop: 'alcohol', name: 'Vinmonopolet' })] });
+    calls.push({ url, body: String(options.body), headers: options.headers });
+    if (calls.length === 1) return response('<html>busy</html>', 504);
+    return response({ elements: [node(1, 60, 10, { shop: 'alcohol', name: 'Vinmonopolet' })] });
   };
   const elements = await runOverpass('QUERY', { fetchImpl, endpoints: ['https://a.example/api', 'https://b.example/api'] });
   assert.equal(elements.length, 1);
   assert.deepEqual(calls.map((c) => c.url), ['https://a.example/api', 'https://b.example/api']);
   assert.equal(calls[0].body, 'data=QUERY');
+  assert.equal(calls[0].headers, undefined, 'nettlesere skal ikke få egendefinerte hoder (ville utløst CORS-forhåndssjekk)');
 });
 
-test('runOverpass avviser svar med «remark» (tidsavbrudd på tjeneren) og feiler når alle svikter', async () => {
-  const fetchImpl = async () => jsonResponse({ elements: [], remark: 'runtime error: Query timed out' });
+test('runOverpass avviser «remark», HTML med status 200 og feiler når alle svikter', async () => {
+  const answers = [response({ elements: [], remark: 'runtime error: Query timed out' }), response('<html>rate_limited</html>')];
+  const fetchImpl = async () => answers.shift();
   await assert.rejects(
     runOverpass('Q', { fetchImpl, endpoints: ['https://a.example/api', 'https://b.example/api'] }),
-    /Ingen Overpass-tjener svarte.*a\.example: runtime error.*b\.example/,
+    /Ingen Overpass-tjener svarte \(a\.example: runtime error: Query timed out; b\.example: svaret var ikke JSON\)/,
   );
+});
+
+test('runOverpass tar nye runder med pause og sender hoder når de er oppgitt', async () => {
+  const calls = [];
+  const pauses = [];
+  const fetchImpl = async (url, options) => {
+    calls.push({ url, headers: options.headers });
+    return calls.length < 4 ? response('', 429) : response({ elements: [] });
+  };
+  const elements = await runOverpass('Q', {
+    fetchImpl,
+    endpoints: ['https://a.example/api', 'https://b.example/api'],
+    rounds: 3,
+    pauseMs: 45_000,
+    headers: { 'User-Agent': 'test/1.0' },
+    sleep: async (ms) => pauses.push(ms),
+  });
+  assert.deepEqual(elements, []);
+  assert.deepEqual(calls.map((c) => c.url), ['https://a.example/api', 'https://b.example/api', 'https://a.example/api', 'https://b.example/api']);
+  assert.deepEqual(pauses, [45_000], 'én pause før runde to – ingen før første forsøk');
+  assert.deepEqual(calls[0].headers, { 'User-Agent': 'test/1.0' });
 });
