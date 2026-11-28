@@ -39,7 +39,7 @@ const state = {
   target: null,                      // { store, distance }
   bearing: 0,
   compass: 'off',                    // off | waiting | on | denied | missing
-  heading: null,                     // geografisk kurs for «opp på skjermen»
+  magneticHeading: null,             // magnetisk kurs for «opp på skjermen», rett fra kompasset
   poorCompass: false,                // iOS melder stor usikkerhet
   calibrationTipUntil: 0,
   arrowShown: 0,
@@ -120,7 +120,7 @@ async function begin() {
 function startCompass(permission) {
   state.stopCompass?.();
   clearTimeout(state.compassTimer);
-  state.heading = null;
+  state.magneticHeading = null;
   state.poorCompass = false;
   state.compass = permission === 'denied' ? 'denied' : 'waiting';
   state.stopCompass = watchCompass(onCompass);
@@ -133,7 +133,7 @@ function startCompass(permission) {
 }
 
 function onCompass(reading) {
-  state.heading = norm360(reading.heading + state.declination);
+  state.magneticHeading = reading.heading;
 
   let changed = false;
   if (reading.accuracy !== null) {
@@ -276,9 +276,14 @@ function updateTarget() {
 
 // ---------- Kurs og tegning ----------
 
-/** Geografisk kurs for «opp på skjermen», eller null når kompasset ikke gir noe. */
+/**
+ * Geografisk kurs for «opp på skjermen», eller null når kompasset ikke gir noe.
+ * Misvisningen legges til her og ikke når målingen kommer inn: en telefon som
+ * ligger stille sender ingen nye målinger, og den første kan komme før posisjonen.
+ */
 function currentHeading() {
-  return state.compass === 'on' ? state.heading : null;
+  if (state.compass !== 'on' || state.magneticHeading === null) return null;
+  return norm360(state.magneticHeading + state.declination);
 }
 
 function updateHint() {

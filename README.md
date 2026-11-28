@@ -59,6 +59,10 @@ repoet. Den kan slås på igjen under Actions.
 npm run update-stores
 ```
 
+De offentlige Overpass-tjenerne krever at skript oppgir en beskrivende `User-Agent`, og de
+er tidvis opptatt. Skriptet prøver derfor tre tjenere i flere runder. Sett gjerne
+`OVERPASS_USER_AGENT` til noe med en kontaktadresse. Mislykkes hentingen, beholdes forrige liste.
+
 Kartdata © [OpenStreetMap](https://www.openstreetmap.org/copyright)-bidragsytere, lisensiert under ODbL.
 Mangler en butikk, eller står den feil? Rett det i OpenStreetMap, så følger appen etter.
 
