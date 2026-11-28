@@ -1,0 +1,338 @@
+/* Oppsett: én skjerm i tre bånd – navn øverst, pil i midten, veibeskrivelse nederst. */
+
+@font-face {
+  font-family: "Overpass";
+  src: url("fonts/overpass-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* Flaskegrønt glass, etikettpapir og gullfolie. */
+  --bg: #eef0e4;
+  --fg: #0f2a1e;
+  --muted: #4c6157;
+  --arrow: #14432f;
+  --ring: #b9c2b1;
+  --foil: #8d6410;
+  --on-fg: #eef0e4;
+  --focus: #1c6b4a;
+
+  --font: "Overpass", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0b2018;
+    --fg: #eef0e4;
+    --muted: #a9bbb0;
+    --arrow: #f2ecd6;
+    --ring: #2f4b3e;
+    --foil: #dcae4f;
+    --on-fg: #0b2018;
+    --focus: #8fd3b0;
+    color-scheme: dark;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: 1rem;
+  line-height: 1.4;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.app {
+  min-height: 100%;
+  min-height: 100dvh;
+  max-width: 34rem;
+  margin-inline: auto;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+  gap: 0.75rem;
+  padding-block: calc(env(safe-area-inset-top, 0px) + 0.9rem) calc(env(safe-area-inset-bottom, 0px) + 1rem);
+  padding-left: max(1.25rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1.25rem, env(safe-area-inset-right, 0px));
+}
+
+/* ---------- Topp: merkenavn og butikknavn ---------- */
+
+.wordmark {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--muted);
+}
+
+.wordmark span {
+  color: var(--foil);
+}
+
+.target {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.target h1 {
+  margin: 0;
+  font-size: clamp(1.9rem, 8.6vw, 3.1rem);
+  font-weight: 800;
+  line-height: 1.04;
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  margin: 0;
+  font-size: 1.1rem;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+
+/* ---------- Midten: pila ---------- */
+
+.compass {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  container-type: size;
+}
+
+.compass svg {
+  /* Størst mulige kvadrat innenfor båndet. */
+  width: min(100cqw, 100cqh, 26rem);
+  height: min(100cqw, 100cqh, 26rem);
+  overflow: visible;
+}
+
+.dial,
+.arrow {
+  transform-box: view-box;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.dial-ring {
+  fill: none;
+  stroke: var(--ring);
+  stroke-width: 1.5;
+}
+
+.dial-ticks line {
+  stroke: var(--ring);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.dial-north path {
+  fill: var(--foil);
+}
+
+.dial-north text {
+  fill: var(--foil);
+  font-family: var(--font);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.arrow path {
+  fill: var(--arrow);
+  stroke: var(--arrow);
+  stroke-width: 7;
+  stroke-linejoin: round;
+}
+
+.arrived {
+  fill: var(--arrow);
+  opacity: 0;
+}
+
+.dial,
+.arrow path,
+.arrived {
+  transition: opacity 0.3s ease;
+}
+
+/* Før posisjonen er kjent: dempet pil. */
+.app[data-view="start"] .arrow path,
+.app[data-view="locating"] .arrow path,
+.app[data-view="error"] .arrow path {
+  opacity: 0.22;
+}
+
+.app[data-view="start"] .dial-north,
+.app[data-view="locating"] .dial-north,
+.app[data-view="error"] .dial-north {
+  opacity: 0.35;
+}
+
+.app[data-view="locating"] .arrow path {
+  animation: searching 1.6s ease-in-out infinite;
+}
+
+@keyframes searching {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+/* Framme: pila viker for et punkt. */
+.app[data-arrived="true"] .arrow path {
+  opacity: 0;
+}
+
+.app[data-arrived="true"] .arrived {
+  opacity: 1;
+}
+
+/* ---------- Hint og handlinger ---------- */
+
+.hint {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--muted);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.actions {
+  display: grid;
+  gap: 0.7rem;
+}
+
+.cta {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 3.5rem;
+  padding: 0.85rem 1.25rem;
+  border: 0;
+  border-radius: 0.9rem;
+  background: var(--fg);
+  color: var(--on-fg);
+  font: inherit;
+  font-size: 1.15rem;
+  font-weight: 700;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.cta:active {
+  transform: translateY(1px);
+}
+
+.cta:focus-visible,
+.fineprint a:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.fineprint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+  text-align: center;
+  text-wrap: balance;
+}
+
+.fineprint a {
+  color: inherit;
+  text-underline-offset: 0.15em;
+}
+
+.noscript {
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0;
+  padding: 1rem 1.25rem calc(env(safe-area-inset-bottom, 0px) + 1rem);
+  background: var(--fg);
+  color: var(--on-fg);
+  text-align: center;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Lav skjerm (liggende telefon): navn og handling til venstre, pil til høyre. */
+@media (orientation: landscape) and (max-height: 30rem) {
+  .app {
+    max-width: none;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr) auto;
+    column-gap: 1.5rem;
+  }
+
+  .wordmark,
+  .target,
+  .hint,
+  .actions {
+    grid-column: 1;
+  }
+
+  .hint {
+    text-align: left;
+    align-self: end;
+  }
+
+  .compass {
+    grid-column: 2;
+    grid-row: 1 / -1;
+  }
+
+  .target h1 {
+    font-size: clamp(1.5rem, 5vw, 2.4rem);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app[data-view="locating"] .arrow path {
+    animation: none;
+  }
+
+  .dial,
+  .arrow path,
+  .arrived {
+    transition: none;
+  }
+}

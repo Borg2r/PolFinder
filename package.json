@@ -1,0 +1,15 @@
+{
+  "name": "polfinder",
+  "version": "1.0.0",
+  "description": "PolFinder.no – et kompass som peker mot nærmeste Vinmonopol",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test",
+    "update-stores": "node scripts/update-stores.mjs",
+    "start": "python3 -m http.server 8080 --directory docs"
+  }
+}

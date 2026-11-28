@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="nb">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PolFinder.no</title>
+  <meta name="description" content="Et kompass som peker rett mot nærmeste Vinmonopol.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://overpass-api.de https://overpass.private.coffee https://maps.mail.ru; img-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="theme-color" content="#eef0e4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b2018" media="(prefers-color-scheme: dark)">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="PolFinder">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta property="og:title" content="PolFinder.no">
+  <meta property="og:description" content="Et kompass som peker rett mot nærmeste Vinmonopol.">
+  <meta property="og:type" content="website">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="preload" href="fonts/overpass-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <main class="app" id="app" data-view="start">
+    <p class="wordmark" aria-hidden="true">PolFinder<span>.no</span></p>
+
+    <header class="target">
+      <h1 id="title">Nærmeste pol</h1>
+      <p class="meta" id="meta">Trykk start, så peker pila vei.</p>
+    </header>
+
+    <div class="compass" id="compass" aria-hidden="true">
+      <svg viewBox="-100 -100 200 200" role="presentation" focusable="false">
+        <g class="dial" id="dial">
+          <circle class="dial-ring" r="93"></circle>
+          <g class="dial-ticks">
+            <line x1="0" y1="-93" x2="0" y2="-85" transform="rotate(45)"></line>
+            <line x1="0" y1="-93" x2="0" y2="-83" transform="rotate(90)"></line>
+            <line x1="0" y1="-93" x2="0" y2="-85" transform="rotate(135)"></line>
+            <line x1="0" y1="-93" x2="0" y2="-83" transform="rotate(180)"></line>
+            <line x1="0" y1="-93" x2="0" y2="-85" transform="rotate(225)"></line>
+            <line x1="0" y1="-93" x2="0" y2="-83" transform="rotate(270)"></line>
+            <line x1="0" y1="-93" x2="0" y2="-85" transform="rotate(315)"></line>
+          </g>
+          <g class="dial-north">
+            <path d="M0 -99 L6.5 -87 L-6.5 -87 Z"></path>
+            <text x="0" y="-72" text-anchor="middle">N</text>
+          </g>
+        </g>
+        <g class="arrow" id="arrow">
+          <path d="M0 -62 L42 -8 L15 -8 L15 58 L-15 58 L-15 -8 L-42 -8 Z"></path>
+        </g>
+        <circle class="arrived" r="26"></circle>
+      </svg>
+    </div>
+
+    <p class="hint" id="hint" hidden></p>
+
+    <footer class="actions">
+      <button class="cta" id="start" type="button">Start</button>
+      <a class="cta" id="directions" href="https://www.google.com/maps" target="_blank" rel="noopener" hidden>Veibeskrivelse i Google Maps</a>
+      <p class="fineprint">
+        Uoffisiell tjeneste, ikke tilknyttet Vinmonopolet.
+        Kartdata © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-bidragsytere.
+      </p>
+    </footer>
+
+    <p class="visually-hidden" id="announcer" aria-live="polite"></p>
+  </main>
+
+  <noscript>
+    <p class="noscript">PolFinder trenger JavaScript for å lese posisjon og kompass.</p>
+  </noscript>
+</body>
+</html>
