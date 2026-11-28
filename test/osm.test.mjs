@@ -102,15 +102,24 @@ test('normalizeElements tåler tomt og ugyldig inndata', () => {
 
 test('spørringene avgrenser til Norge eller en radius', () => {
   const country = countryQuery();
-  assert.match(country, /^\[out:json\]\[timeout:90\]\[bbox:57\.5,4\.0,71\.5,31\.8\];/);
-  assert.match(country, /nwr\["shop"\]\["brand:wikidata"="Q1740534"\];/);
-  assert.match(country, /nwr\["shop"\]\["ref:vinmonopolet"\];/);
-  assert.match(country, /nwr\["shop"\]\["brand"~"vinmonopolet",i\];/);
+  assert.match(country, /^\[out:json\]\[timeout:60\]\[bbox:57\.5,4\.0,71\.5,31\.8\];/);
+  assert.match(country, /nwr\["brand:wikidata"="Q1740534"\];/);
+  assert.match(country, /nwr\["shop"="alcohol"\]\["ref:vinmonopolet"\];/);
+  assert.match(country, /nwr\["shop"="alcohol"\]\["brand"~"vinmonopolet",i\];/);
   assert.match(country, /out center tags;$/);
 
   const around = aroundQuery(59.91391234, 10.75221234, 150_000);
-  assert.match(around, /nwr\["shop"\]\["name"~"vinmonopolet",i\]\(around:150000,59\.91391,10\.75221\);/);
+  assert.match(around, /nwr\["shop"="alcohol"\]\["name"~"vinmonopolet",i\]\(around:150000,59\.91391,10\.75221\);/);
   assert.doesNotMatch(around, /bbox/);
+});
+
+test('hver linje i spørringen starter med et eksakt nøkkel=verdi-filter', () => {
+  // Uten det må Overpass lete gjennom alt i området, og landsspørringen får tidsavbrudd.
+  for (const query of [countryQuery(), aroundQuery(60, 10, 150_000)]) {
+    const lines = query.split('\n').filter((line) => line.trim().startsWith('nwr'));
+    assert.equal(lines.length, 5);
+    for (const line of lines) assert.match(line, /^\s*nwr\["[^"]+"="[^"]+"\]/, line);
+  }
 });
 
 const response = (body, status = 200) => ({

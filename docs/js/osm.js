@@ -21,17 +21,22 @@ const NAME_KEYS = ['brand', 'name', 'operator'];
 // merkevare-ID-en, Vinmonopolets butikknummer, eller har «Vinmonopolet» i navn,
 // merke eller driver. Longyearbyens «Nordpolet» og andre alkoholutsalg (taxfree,
 // gårdsutsalg) faller dermed utenfor, og nedlagte butikker (disused:shop) likeså.
+//
+// Hver linje i spørringen MÅ begynne med et eksakt nøkkel=verdi-filter. Det slår
+// Overpass opp direkte i indeksen sin. Uten det (bare «har nøkkelen shop» pluss et
+// tekstsøk) må tjeneren lete gjennom alt som finnes i området, og et helt land
+// ender i tidsavbrudd. At objektet faktisk er en butikk, sjekkes i isStore().
 function selectors(filter = '') {
   return [
-    `  nwr["shop"]["brand:wikidata"="${BRAND_WIKIDATA}"]${filter};`,
-    `  nwr["shop"]["ref:vinmonopolet"]${filter};`,
-    ...NAME_KEYS.map((key) => `  nwr["shop"]["${key}"~"vinmonopolet",i]${filter};`),
+    `  nwr["brand:wikidata"="${BRAND_WIKIDATA}"]${filter};`,
+    `  nwr["shop"="alcohol"]["ref:vinmonopolet"]${filter};`,
+    ...NAME_KEYS.map((key) => `  nwr["shop"="alcohol"]["${key}"~"vinmonopolet",i]${filter};`),
   ].join('\n');
 }
 
 /** Alle Vinmonopol i Norge. */
 export function countryQuery() {
-  return `[out:json][timeout:90][bbox:${NORWAY_BBOX}];
+  return `[out:json][timeout:60][bbox:${NORWAY_BBOX}];
 (
 ${selectors()}
 );
