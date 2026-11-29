@@ -1,8 +1,8 @@
 {
-  "generated": "2026-11-29T06:21:32.975Z",
+  "generated": "2026-11-29T07:50:04.814Z",
   "source": "OpenStreetMap via Overpass API",
   "license": "ODbL 1.0 – © OpenStreetMap-bidragsytere",
-  "count": 351,
+  "count": 352,
   "stores": [
     {"id":"v114","name":"Vinmonopolet Aker brygge","lat":59.91068,"lon":10.72602},
     {"id":"v103","name":"Vinmonopolet Aksdal","lat":59.42217,"lon":5.44428},
@@ -107,6 +107,7 @@
     {"id":"v460","name":"Vinmonopolet Heimdal","lat":63.35156,"lon":10.35472},
     {"id":"v419","name":"Vinmonopolet Hemsedal","lat":60.86242,"lon":8.55496},
     {"id":"v227","name":"Vinmonopolet Herbarium","lat":58.96984,"lon":5.72791},
+    {"id":"n13461121987","name":"Vinmonopolet Herøy","lat":65.96067,"lon":12.27367},
     {"id":"v221","name":"Vinmonopolet Hillevåg","lat":58.94795,"lon":5.73937},
     {"id":"v436","name":"Vinmonopolet Hinna","lat":58.91509,"lon":5.73034},
     {"id":"v314","name":"Vinmonopolet Hitra","lat":63.60176,"lon":8.9775},
