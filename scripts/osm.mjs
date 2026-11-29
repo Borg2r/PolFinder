@@ -1,8 +1,7 @@
-// Felles kode for å hente Vinmonopol-butikker fra OpenStreetMap (Overpass API).
-// Brukes både av scripts/update-stores.mjs (Node) og som reserveløsning i nettleseren,
-// så her er det verken DOM- eller Node-avhengigheter.
+// Henter Vinmonopol-butikker fra OpenStreetMap (Overpass API) og gjør dem om til
+// den enkle lista appen bruker. Brukes av scripts/update-stores.mjs.
 
-/** Offentlige Overpass-tjenere, prøvd i rekkefølge. Alle sender CORS-hoder. */
+/** Offentlige Overpass-tjenere, prøvd i rekkefølge. */
 export const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
@@ -17,44 +16,35 @@ const NORWAY_BBOX = '57.5,4.0,71.5,31.8';
 const BRAND_WIKIDATA = 'Q1740534';
 const NAME_KEYS = ['brand', 'name', 'operator'];
 
-// En butikk regnes som et Vinmonopol når den er en butikk (shop=*) og enten bærer
-// merkevare-ID-en, Vinmonopolets butikknummer, eller har «Vinmonopolet» i navn,
-// merke eller driver. Longyearbyens «Nordpolet» og andre alkoholutsalg (taxfree,
-// gårdsutsalg) faller dermed utenfor, og nedlagte butikker (disused:shop) likeså.
-//
-// Hver linje i spørringen MÅ begynne med et eksakt nøkkel=verdi-filter. Det slår
-// Overpass opp direkte i indeksen sin. Uten det (bare «har nøkkelen shop» pluss et
-// tekstsøk) må tjeneren lete gjennom alt som finnes i området, og et helt land
-// ender i tidsavbrudd. At objektet faktisk er en butikk, sjekkes i isStore().
-function selectors(filter = '') {
-  return [
-    `  nwr["brand:wikidata"="${BRAND_WIKIDATA}"]${filter};`,
-    `  nwr["shop"="alcohol"]["ref:vinmonopolet"]${filter};`,
-    ...NAME_KEYS.map((key) => `  nwr["shop"="alcohol"]["${key}"~"vinmonopolet",i]${filter};`),
-  ].join('\n');
-}
-
-/** Alle Vinmonopol i Norge. */
+/**
+ * Overpass-spørring etter alle Vinmonopol i Norge.
+ *
+ * En butikk regnes som et Vinmonopol når den er en butikk (shop=*) og enten bærer
+ * merkevare-ID-en, Vinmonopolets butikknummer, eller har «Vinmonopolet» i navn,
+ * merke eller driver. Longyearbyens «Nordpolet» og andre alkoholutsalg (taxfree,
+ * gårdsutsalg) faller dermed utenfor, og nedlagte butikker (disused:shop) likeså.
+ *
+ * Hver linje MÅ begynne med et eksakt nøkkel=verdi-filter. Det slår Overpass opp
+ * direkte i indeksen sin. Uten det (bare «har nøkkelen shop» pluss et tekstsøk) må
+ * tjeneren lete gjennom alt som finnes i området, og et helt land ender i
+ * tidsavbrudd. At objektet faktisk er en butikk, sjekkes i isStore().
+ *
+ * En liten oppgitt tidsgrense og minnegrense gjør at tjeneren lettere slipper
+ * spørringen til når den er travel.
+ */
 export function countryQuery() {
-  return `[out:json][timeout:60][bbox:${NORWAY_BBOX}];
+  return `[out:json][timeout:60][maxsize:67108864][bbox:${NORWAY_BBOX}];
 (
-${selectors()}
-);
-out center tags;`;
-}
-
-/** Vinmonopol innenfor en radius (meter) rundt et punkt. */
-export function aroundQuery(lat, lon, radiusM) {
-  const around = `(around:${Math.round(radiusM)},${lat.toFixed(5)},${lon.toFixed(5)})`;
-  return `[out:json][timeout:25];
-(
-${selectors(around)}
+  nwr["brand:wikidata"="${BRAND_WIKIDATA}"];
+  nwr["shop"="alcohol"]["ref:vinmonopolet"];
+${NAME_KEYS.map((key) => `  nwr["shop"="alcohol"]["${key}"~"vinmonopolet",i];`).join('\n')}
 );
 out center tags;`;
 }
 
 const clean = (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '');
 const isVinmonopolet = (value) => /vinmonopolet/i.test(value);
+const BARE_NAME = 'Vinmonopolet';
 
 function isStore(tags) {
   if (!tags.shop) return false;
@@ -68,7 +58,7 @@ function isStore(tags) {
 /** Lager et lesbart butikknavn av OSM-taggene. */
 export function storeName(tags = {}) {
   const branch = clean(tags.branch);
-  if (branch) return isVinmonopolet(branch) ? branch : `Vinmonopolet ${branch}`;
+  if (branch) return isVinmonopolet(branch) ? branch : `${BARE_NAME} ${branch}`;
 
   for (const candidate of [clean(tags.official_name), clean(tags.name), clean(tags.alt_name)]) {
     if (!isVinmonopolet(candidate)) continue;
@@ -78,9 +68,9 @@ export function storeName(tags = {}) {
       .replace(/(^|\s)A\/?S(?=\s|$)/g, ' ')
       .replace(/\s+/g, ' ')
       .replace(/^[\s,–—\-:()]+|[\s,–—\-:()]+$/g, '');
-    if (rest.length > 1) return `Vinmonopolet ${rest}`;
+    if (rest.length > 1) return `${BARE_NAME} ${rest}`;
   }
-  return 'Vinmonopolet';
+  return BARE_NAME;
 }
 
 function storeAddress(tags = {}) {
@@ -97,34 +87,44 @@ function coordsOf(element) {
   return Number.isFinite(lat) && Number.isFinite(lon) ? { lat, lon } : null;
 }
 
-// Omtrentlig avstand i meter – godt nok til å oppdage dubletter noen titalls meter unna.
+// Omtrentlig avstand i meter – godt nok til å oppdage dubletter.
 function roughDistanceM(a, b) {
   const dLat = (a.lat - b.lat) * 111_320;
   const dLon = (a.lon - b.lon) * 111_320 * Math.cos((a.lat * Math.PI) / 180);
   return Math.hypot(dLat, dLon);
 }
 
-const DUPLICATE_RADIUS_M = 75;
-
 /**
- * Samme butikk kartlagt to ganger (typisk både som punkt og som rom/bygning)?
- * Like butikknummer er alltid samme butikk. Ulike butikknummer er aldri det,
- * selv om de ligger vegg i vegg. Ellers avgjør avstanden.
+ * Samme butikk kartlagt to ganger? Det skjer når noen legger inn en butikk for
+ * hånd uten å se at den allerede ligger der fra den faste importen.
+ *
+ * - Like butikknummer er alltid samme butikk, ulike er aldri det (to butikker
+ *   kan ligge vegg i vegg, som Oslo City og Oslo S).
+ * - Ellers: innen 75 m er det samme butikk. Bærer en av dem bare navnet
+ *   «Vinmonopolet», holder 200 m. Har de nøyaktig samme navn, holder 1 km
+ *   (typisk en butikk som har flyttet uten at det gamle punktet er ryddet bort).
  */
 function isDuplicate(a, b) {
   if (a.ref && b.ref) return a.ref === b.ref;
-  return roughDistanceM(a, b) < DUPLICATE_RADIUS_M;
+  const distance = roughDistanceM(a, b);
+  if (distance < 75) return true;
+  if (distance < 200 && (a.name === BARE_NAME || b.name === BARE_NAME)) return true;
+  return distance < 1000 && a.name === b.name && a.name !== BARE_NAME;
 }
 
+// Punktet med butikknummer vinner: det holdes ved like mot Vinmonopolets egen liste.
 const richness = (store) =>
-  (store.ref ? 4 : 0) + (store.name !== 'Vinmonopolet' ? 2 : 0) + (store.addr ? 1 : 0) + (store.city ? 1 : 0);
+  (store.ref ? 4 : 0) + (store.name !== BARE_NAME ? 2 : 0) + (store.addr ? 1 : 0) + (store.city ? 1 : 0);
 
 /**
  * Gjør Overpass-elementer om til en ryddig, sortert butikkliste:
  * [{ id, name, lat, lon, addr?, city? }]. Der OpenStreetMap har Vinmonopolets
  * eget butikknummer brukes det som id («v122»), ellers OSM-objektets id («n123»).
+ *
+ * @param {object[]} elements  `elements` fra Overpass
+ * @param {(message: string) => void} [report]  får beskjed om sammenslåinger verdt å se på
  */
-export function normalizeElements(elements) {
+export function normalizeElements(elements, report = () => {}) {
   const found = [];
   for (const element of Array.isArray(elements) ? elements : []) {
     const tags = element.tags ?? {};
@@ -140,11 +140,21 @@ export function normalizeElements(elements) {
       lon: Number(coords.lon.toFixed(5)),
       ...storeAddress(tags),
       ref,
+      osm: `${element.type}/${element.id}`,
     };
 
-    const duplicate = found.findIndex((other) => isDuplicate(other, store));
-    if (duplicate === -1) found.push(store);
-    else if (richness(store) > richness(found[duplicate])) found[duplicate] = store;
+    const index = found.findIndex((other) => isDuplicate(other, store));
+    if (index === -1) {
+      found.push(store);
+      continue;
+    }
+    const other = found[index];
+    const [kept, dropped] = richness(store) > richness(other) ? [store, other] : [other, store];
+    const distance = Math.round(roughDistanceM(kept, dropped));
+    if (distance >= 75) {
+      report(`Slo sammen «${dropped.name}» (${dropped.osm}) med «${kept.name}» (${kept.osm}), ${distance} m unna`);
+    }
+    found[index] = kept;
   }
 
   // Ren tegnkode-sortering: gir samme rekkefølge uansett maskin og språkoppsett,
@@ -158,19 +168,31 @@ export function normalizeElements(elements) {
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Kjører en Overpass-spørring mot tjenerne i tur og orden og returnerer `elements`.
- * Kaster en feil hvis ingen svarer skikkelig.
+ * Kjører en Overpass-spørring mot tjenerne i tur og orden.
+ * Returnerer { elements, timestamp } der timestamp er datoen på tjenerens
+ * OpenStreetMap-kopi. Kaster en feil hvis ingen svarer skikkelig.
  *
  * @param {string} query
  * @param {object} [options]
  * @param {number} [options.timeoutMs]   tidsgrense per forsøk
  * @param {number} [options.rounds]      hvor mange ganger hele tjenerlista prøves
  * @param {number} [options.pauseMs]     pause mellom rundene (tjenerne ber om minst 30 s etter «429»)
- * @param {object} [options.headers]     ekstra hoder – bare for Node; nettlesere setter sine egne
+ * @param {number} [options.maxAgeMs]    avvis tjenere med eldre kartdata enn dette
+ * @param {object} [options.headers]     ekstra hoder, f.eks. User-Agent
  */
 export async function runOverpass(
   query,
-  { fetchImpl = fetch, timeoutMs = 30_000, endpoints = OVERPASS_ENDPOINTS, rounds = 1, pauseMs = 0, headers, sleep = wait } = {},
+  {
+    fetchImpl = fetch,
+    timeoutMs = 30_000,
+    endpoints = OVERPASS_ENDPOINTS,
+    rounds = 1,
+    pauseMs = 0,
+    maxAgeMs = Infinity,
+    headers,
+    sleep = wait,
+    now = Date.now,
+  } = {},
 ) {
   const errors = [];
   for (let round = 0; round < rounds; round += 1) {
@@ -196,7 +218,14 @@ export async function runOverpass(
         // Ved tidsavbrudd svarer Overpass 200 med en «remark» og ufullstendige data.
         if (payload.remark) throw new Error(String(payload.remark).slice(0, 200));
         if (!Array.isArray(payload.elements)) throw new Error('uventet svarformat');
-        return payload.elements;
+
+        // Speiltjenere kan henge etter med kartdata i dager eller uker uten å si fra.
+        const timestamp = payload.osm3s?.timestamp_osm_base ?? null;
+        const age = timestamp ? now() - Date.parse(timestamp) : NaN;
+        if (Number.isFinite(maxAgeMs) && !(age <= maxAgeMs)) {
+          throw new Error(timestamp ? `utdaterte kartdata (${timestamp})` : 'mangler dato på kartdataene');
+        }
+        return { elements: payload.elements, timestamp, endpoint };
       } catch (error) {
         errors.push(`${new URL(endpoint).host}: ${error.name === 'AbortError' ? 'tidsavbrudd' : error.message}`);
       } finally {

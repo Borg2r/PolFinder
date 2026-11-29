@@ -8,7 +8,7 @@
 
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { countryQuery, normalizeElements, runOverpass } from '../docs/js/osm.js';
+import { countryQuery, normalizeElements, runOverpass } from './osm.mjs';
 
 const TARGET = fileURLToPath(new URL('../docs/data/stores.json', import.meta.url));
 
@@ -16,9 +16,10 @@ const TARGET = fileURLToPath(new URL('../docs/data/stores.json', import.meta.url
 const MIN_STORES = 250;
 const MAX_STORES = 600;
 const MAX_DROP = 0.85; // godta ikke at lista krymper til under 85 % av forrige
+const MAX_DATA_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 // Fastlands-Norge med god margin.
-const BOUNDS = { minLat: 57.5, maxLat: 71.5, minLon: 4, maxLon: 31.5 };
+const BOUNDS = { minLat: 57.5, maxLat: 71.5, minLon: 4, maxLon: 31.8 };
 
 function validate(stores, previousCount) {
   const problems = [];
@@ -49,18 +50,19 @@ async function readPrevious() {
 const userAgent = process.env.OVERPASS_USER_AGENT || 'vinmonopol-butikkliste/1.0 (ukentlig oppdatering av butikkliste)';
 
 const previous = await readPrevious();
-const elements = await runOverpass(countryQuery(), {
+const { elements, timestamp, endpoint } = await runOverpass(countryQuery(), {
   timeoutMs: 75_000,
   rounds: 2,
   pauseMs: 40_000,
+  maxAgeMs: MAX_DATA_AGE_MS,
   headers: { 'User-Agent': userAgent, Accept: 'application/json' },
 });
-const stores = normalizeElements(elements);
+const stores = normalizeElements(elements, (message) => console.log(`  ${message}`));
 
 const named = stores.filter((s) => s.name !== 'Vinmonopolet').length;
-const addressed = stores.filter((s) => s.addr).length;
-console.log(`Overpass: ${elements.length} elementer → ${stores.length} butikker`);
-console.log(`  med eget navn: ${named}, med adresse: ${addressed}`);
+const numbered = stores.filter((s) => s.id.startsWith('v')).length;
+console.log(`${new URL(endpoint).host} (kartdata per ${timestamp}): ${elements.length} elementer → ${stores.length} butikker`);
+console.log(`  med eget navn: ${named}, med Vinmonopolets butikknummer: ${numbered}`);
 
 const problems = validate(stores, previous.length);
 if (problems.length) {
@@ -75,28 +77,18 @@ if (JSON.stringify(previous) === JSON.stringify(stores)) {
 
 const previousIds = new Set(previous.map((s) => s.id));
 const currentIds = new Set(stores.map((s) => s.id));
-const added = stores.filter((s) => !previousIds.has(s.id));
-const removed = previous.filter((s) => !currentIds.has(s.id));
 if (previous.length) {
-  for (const s of added) console.log(`  + ${s.name} (${s.addr ?? s.city ?? `${s.lat}, ${s.lon}`})`);
-  for (const s of removed) console.log(`  − ${s.name} (${s.addr ?? s.city ?? `${s.lat}, ${s.lon}`})`);
+  for (const s of stores.filter((x) => !previousIds.has(x.id))) console.log(`  + ${s.name} (${s.lat}, ${s.lon})`);
+  for (const s of previous.filter((x) => !currentIds.has(x.id))) console.log(`  − ${s.name} (${s.lat}, ${s.lon})`);
 }
-
-const output = {
-  generated: new Date().toISOString(),
-  source: 'OpenStreetMap via Overpass API',
-  license: 'ODbL 1.0 – © OpenStreetMap-bidragsytere',
-  count: stores.length,
-  stores,
-};
 
 // Én butikk per linje: lesbare diffs når butikker kommer og går.
 const body = [
   '{',
-  `  "generated": ${JSON.stringify(output.generated)},`,
-  `  "source": ${JSON.stringify(output.source)},`,
-  `  "license": ${JSON.stringify(output.license)},`,
-  `  "count": ${output.count},`,
+  `  "generated": ${JSON.stringify(new Date().toISOString())},`,
+  '  "source": "OpenStreetMap via Overpass API",',
+  '  "license": "ODbL 1.0 – © OpenStreetMap-bidragsytere",',
+  `  "count": ${stores.length},`,
   '  "stores": [',
   stores.map((s) => `    ${JSON.stringify(s)}`).join(',\n'),
   '  ]',

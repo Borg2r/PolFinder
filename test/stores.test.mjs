@@ -1,37 +1,47 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cacheCovers } from '../docs/js/stores.js';
+import { loadStores } from '../docs/js/stores.js';
 
-const DAY = 24 * 60 * 60 * 1000;
-const NOW = Date.UTC(2026, 10, 28);
+const json = (body, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const store = { id: 'v114', name: 'Vinmonopolet Aker brygge', lat: 59.91068, lon: 10.72602 };
 
-// Et oppslag gjort i Oslo sentrum med 150 km radius.
-const entry = (overrides = {}) => ({
-  lat: 59.9139,
-  lon: 10.7522,
-  radius: 150_000,
-  time: NOW - DAY,
-  stores: [
-    { id: 'v114', name: 'Vinmonopolet Oslo City', lat: 59.91273, lon: 10.75229 },
-    { id: 'v200', name: 'Vinmonopolet Drammen', lat: 59.7441, lon: 10.2045 },
-  ],
-  ...overrides,
+test('loadStores henter data/stores.json og siler bort ugyldige rader', async () => {
+  let requested;
+  const fetchImpl = async (url, options) => {
+    requested = { url: String(url), cache: options.cache };
+    return json({ stores: [store, { id: 'x', name: 'Uten koordinater' }, null, { ...store, id: 7 }] });
+  };
+  assert.deepEqual(await loadStores({ fetchImpl }), [store]);
+  assert.match(requested.url, /\/docs\/data\/stores\.json$/);
+  assert.equal(requested.cache, 'no-cache');
 });
 
-test('cacheCovers: ferskt oppslag dekker samme sted og steder i nærheten', () => {
-  assert.equal(cacheCovers(entry(), 59.9139, 10.7522, NOW), true);
-  assert.equal(cacheCovers(entry(), 59.75, 10.21, NOW), true, 'Drammen, ca. 35 km unna');
+test('loadStores feiler tydelig når lista mangler, er tom eller tjeneren svarer med feil', async () => {
+  await assert.rejects(loadStores({ fetchImpl: async () => json({ stores: [] }) }), /butikklisten er tom/);
+  await assert.rejects(loadStores({ fetchImpl: async () => json({}) }), /butikklisten er tom/);
+  await assert.rejects(loadStores({ fetchImpl: async () => json(null) }), /butikklisten er tom/);
+  await assert.rejects(loadStores({ fetchImpl: async () => json('nei', 404) }), /HTTP 404/);
+  await assert.rejects(loadStores({ fetchImpl: async () => { throw new TypeError('Failed to fetch'); } }), /Failed to fetch/);
 });
 
-test('cacheCovers: dekker ikke når nærmeste kjente butikk kan være slått av en ukjent', () => {
-  // Lillehammer: ca. 135 km fra sentrum av oppslaget og 135 km til nærmeste butikk i lista.
-  // En butikk rett utenfor søkeradien kan være nærmere, så lista er ikke til å stole på.
-  assert.equal(cacheCovers(entry(), 61.115, 10.466, NOW), false);
+test('loadStores gir opp når svaret lar vente på seg', async () => {
+  const fetchImpl = (_url, { signal }) =>
+    new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+  await assert.rejects(loadStores({ fetchImpl, timeoutMs: 20 }), { name: 'AbortError' });
 });
 
-test('cacheCovers: for gammelt, tomt eller manglende oppslag dekker aldri', () => {
-  assert.equal(cacheCovers(entry({ time: NOW - 8 * DAY }), 59.9139, 10.7522, NOW), false);
-  assert.equal(cacheCovers(entry({ stores: [] }), 59.9139, 10.7522, NOW), false);
-  assert.equal(cacheCovers(null, 59.9139, 10.7522, NOW), false);
-  assert.equal(cacheCovers(undefined, 59.9139, 10.7522, NOW), false);
+test('den medfølgende butikklisten er gyldig og dekker hele landet', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const data = JSON.parse(await readFile(new URL('../docs/data/stores.json', import.meta.url), 'utf8'));
+  const stores = await loadStores({ fetchImpl: async () => json(data) });
+  assert.equal(stores.length, data.stores.length, 'alle rader skal være gyldige');
+  assert.equal(data.count, data.stores.length);
+  assert.ok(stores.length >= 250, `bare ${stores.length} butikker`);
+  assert.equal(new Set(stores.map((s) => s.id)).size, stores.length, 'id-ene skal være unike');
+  for (const s of stores) {
+    assert.ok(s.lat > 57.5 && s.lat < 71.5 && s.lon > 4 && s.lon < 31.8, `${s.name} ligger utenfor Norge`);
+    assert.match(s.name, /^Vinmonopolet/);
+  }
+  // Fra Lindesnes til Finnmark.
+  assert.ok(Math.min(...stores.map((s) => s.lat)) < 58.5 && Math.max(...stores.map((s) => s.lat)) > 70);
 });

@@ -1,7 +1,7 @@
 // Service worker: nett først, mellomlager som reserve. Da får brukeren alltid
 // siste versjon når det er dekning, og appen (med butikklisten) virker uten.
 
-const CACHE = 'polfinder-v1';
+const CACHE = 'polfinder-v2';
 const SHELL = [
   './',
   'index.html',
@@ -12,7 +12,6 @@ const SHELL = [
   'js/declination.js',
   'js/geo.js',
   'js/heading.js',
-  'js/osm.js',
   'js/stores.js',
   'data/stores.json',
   'fonts/overpass-latin-wght-normal.woff2',

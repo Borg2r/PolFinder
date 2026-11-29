@@ -9,6 +9,7 @@
   },
   "scripts": {
     "test": "node --test",
+    "test:e2e": "node e2e/smoke.cjs",
     "update-stores": "node scripts/update-stores.mjs",
     "start": "python3 -m http.server 8080 --directory docs"
   }

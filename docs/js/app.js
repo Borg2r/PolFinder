@@ -1,10 +1,11 @@
 // PolFinder.no – peker mot nærmeste Vinmonopol.
 // Denne fila knytter sammen posisjon, kompass, butikkliste og skjermbildet.
+// Posisjonen brukes bare her i nettleseren og sendes ikke noe sted.
 
-import { angleDiff, bearingDeg, compassWord, distanceM, formatDistance, norm360, pickTarget } from './geo.js';
+import { angleDiff, bearingDeg, compassWord, formatDistance, norm360, pickTarget } from './geo.js';
 import { declination } from './declination.js';
 import { requestCompassPermission, watchCompass } from './compass.js';
-import { loadNearby, loadSnapshot } from './stores.js';
+import { loadStores } from './stores.js';
 
 const el = {
   app: document.getElementById('app'),
@@ -21,20 +22,17 @@ const el = {
 const COMPASS_WAIT_MS = 4000;        // så lenge venter vi på første kompassmåling
 const LOCATE_WAIT_MS = 20_000;       // så lenge venter vi på første posisjon før vi sier fra
 const CALIBRATION_TIP_MS = 8000;     // hvor lenge kalibreringstipset vises ved oppstart
+const ANNOUNCE_GAP_MS = 5000;        // minste opphold mellom meldinger til skjermleser
 const SMOOTHING_S = 0.12;            // tidskonstant for pilas bevegelse
 const COARSE_ACCURACY_M = 1000;      // dårligere enn dette regnes som «omtrentlig posisjon»
-const LIVE_RECHECK_M = 2000;         // i direktemodus: sjekk dekningen på nytt etter så langt
 
 const GEO_OPTIONS = { enableHighAccuracy: true, maximumAge: 5000, timeout: 30_000 };
 
 const state = {
   view: 'start',
-  snapshot: loadSnapshot(),          // lastes mens brukeren leser startskjermen
-  stores: [],
+  stores: null,                      // butikklisten når den er lastet
   storesLoading: null,
-  live: false,                       // true når lista hentes direkte fra OpenStreetMap
-  liveCheckedAt: null,               // posisjonen dekningen sist ble sjekket fra
-  position: null,                    // { lat, lon, accuracy }
+  position: null,                    // { lat, lon, accuracy } – nullstilles ved hvert nytt forsøk
   declination: 0,
   target: null,                      // { store, distance }
   bearing: 0,
@@ -42,6 +40,7 @@ const state = {
   magneticHeading: null,             // magnetisk kurs for «opp på skjermen», rett fra kompasset
   poorCompass: false,                // iOS melder stor usikkerhet
   calibrationTipUntil: 0,
+  reloadOnRetry: false,              // «Prøv igjen» må laste siden på nytt
   arrowShown: 0,
   dialShown: 0,
   drawnArrow: null,
@@ -54,6 +53,7 @@ const state = {
   lastFrame: 0,
   announced: '',
   announcedAt: 0,
+  announceTimer: null,
 };
 
 // ---------- Skjermbilde ----------
@@ -91,7 +91,21 @@ function showMessage(view, title, meta) {
 
 function showError(title, meta) {
   showMessage('error', title, meta);
-  announce(`${title}. ${meta}`, true);
+  announce(`${title}. ${meta}`, { now: true });
+}
+
+// ---------- Butikkliste ----------
+
+/** Laster butikklisten én gang. Mislykkes det, prøves det på nytt ved neste kall. */
+function loadStoresOnce() {
+  state.storesLoading ??= loadStores().then(
+    (stores) => (state.stores = stores),
+    (error) => {
+      state.storesLoading = null;
+      throw error;
+    },
+  );
+  return state.storesLoading;
 }
 
 // ---------- Oppstart ----------
@@ -102,20 +116,29 @@ function showError(title, meta) {
  * så ingenting asynkront får skje før requestCompassPermission().
  */
 async function begin() {
+  if (state.reloadOnRetry) {
+    location.reload();
+    return;
+  }
   if (!window.isSecureContext || !('geolocation' in navigator)) {
     showError('Mangler posisjon', 'Nettleseren gir ikke tilgang til posisjon her. Åpne PolFinder.no over HTTPS i en nyere nettleser.');
     return;
   }
+  // Hvert forsøk starter med blanke ark, så vakthunden og feilmeldingene gjelder dette forsøket.
+  state.position = null;
+  state.target = null;
   showMessage('locating', 'Finner posisjonen din …', 'Det kan ta noen sekunder.');
 
   const permission = await requestCompassPermission();
   startCompass(permission);
   startGeolocation();
+  loadStoresOnce().catch(() => {}); // meldes fra om når posisjonen er klar
 }
 
 /**
  * Lytter alltid etter kompasskurs, uansett hva tillatelsen svarte. Kommer det
- * ingen målinger, forklarer vi hvorfor og viser retningen med nord opp.
+ * ingen målinger, forklarer vi hvorfor og viser retningen med nord opp – og
+ * bytter tilbake til kompass så snart en måling dukker opp.
  */
 function startCompass(permission) {
   state.stopCompass?.();
@@ -176,6 +199,8 @@ function onPositionError(error) {
     stopGeolocation();
     state.position = null;
     state.target = null;
+    // Safari husker et avslag så lenge siden er åpen, så et nytt forsøk må laste siden på nytt.
+    state.reloadOnRetry = true;
     showError(
       'Posisjon er avslått',
       'PolFinder trenger posisjonen din for å peke mot nærmeste pol. Tillat posisjon for nettleseren og for dette nettstedet i innstillingene, og prøv igjen. Åpnet du lenka inne i en annen app? Åpne PolFinder.no i Safari eller Chrome i stedet.',
@@ -196,49 +221,19 @@ async function onPosition({ coords }) {
   state.position = { lat: coords.latitude, lon: coords.longitude, accuracy: coords.accuracy };
   state.declination = declination(coords.latitude, coords.longitude);
 
-  try {
-    await ensureStores();
-  } catch {
-    if (!state.stores.length) {
+  if (!state.stores) {
+    if (state.view === 'locating') setText(el.meta, 'Henter butikklisten …');
+    try {
+      await loadStoresOnce();
+    } catch {
+      // Uten butikkliste er det ingenting å peke på. Stopp posisjonen til brukeren prøver igjen.
+      stopGeolocation();
       showError('Fikk ikke hentet butikklisten', 'Sjekk nettforbindelsen og prøv igjen.');
       return;
     }
   }
-  if (!state.position) return; // tilgangen kan ha blitt trukket tilbake mens vi ventet
-  if (!state.stores.length) {
-    showError('Fant ingen pol i nærheten', 'Det ser ikke ut til å ligge noe Vinmonopol innen 150 km fra der du er.');
-    return;
-  }
+  if (!state.position || state.watchId === null) return; // stoppet mens vi ventet
   updateTarget();
-}
-
-/** Sørger for at vi har en butikkliste som dekker der brukeren er nå. */
-function ensureStores() {
-  if (state.storesLoading) return state.storesLoading;
-  const { lat, lon } = state.position;
-
-  if (state.stores.length) {
-    if (!state.live) return Promise.resolve();
-    const moved = distanceM(lat, lon, state.liveCheckedAt.lat, state.liveCheckedAt.lon);
-    if (moved < LIVE_RECHECK_M) return Promise.resolve();
-  }
-
-  state.storesLoading = (async () => {
-    if (!state.live) {
-      const snapshot = await state.snapshot;
-      if (snapshot.length) {
-        state.stores = snapshot;
-        return;
-      }
-      state.live = true;
-    }
-    if (!state.stores.length && state.view === 'locating') setText(el.meta, 'Henter butikker fra OpenStreetMap …');
-    state.liveCheckedAt = { lat, lon };
-    state.stores = await loadNearby(lat, lon);
-  })().finally(() => {
-    state.storesLoading = null;
-  });
-  return state.storesLoading;
 }
 
 function directionsUrl(store) {
@@ -263,15 +258,16 @@ function updateTarget() {
   el.directions.href = directionsUrl(store);
   el.app.dataset.arrived = String(arrived);
 
-  if (state.view !== 'tracking') {
+  const first = state.view !== 'tracking';
+  if (first) {
     // Første mål: sett pila rett på plass i stedet for å la den sveipe inn fra null.
-    const heading = currentHeading();
-    state.arrowShown = state.bearing - (heading ?? 0);
-    state.dialShown = -(heading ?? 0);
+    const heading = currentHeading() ?? 0;
+    state.arrowShown = state.bearing - heading;
+    state.dialShown = -heading;
     setView('tracking');
   }
   updateHint();
-  updateAnnouncement();
+  updateAnnouncement(first);
 }
 
 // ---------- Kurs og tegning ----------
@@ -297,7 +293,7 @@ function updateHint() {
   } else if (state.compass === 'missing') {
     text = 'Får ikke kontakt med kompasset, så pila viser retningen med nord opp.';
   } else if (state.compass === 'on' && state.poorCompass) {
-    text = 'Kompasset er unøyaktig. Beveg telefonen i et åttetall.';
+    text = 'Kompasset er unøyaktig. Beveg telefonen i et åttetall, unna metall og magneter.';
   } else if (state.compass === 'on' && Date.now() < state.calibrationTipUntil) {
     text = 'Peker pila feil? Beveg telefonen i et åttetall.';
   }
@@ -352,26 +348,44 @@ function relativeWord(angle) {
   return 'rett bak deg';
 }
 
-function announce(text, force = false) {
-  const now = Date.now();
-  if (text === state.announced) return;
-  if (!force && now - state.announcedAt < 5000) return;
+/**
+ * Sier fra til skjermlesere. Vanlige oppdateringer kommer høyst hvert femte
+ * sekund – den siste som måtte vente, blir lest når oppholdet er over.
+ * Med `now` leses meldingen straks, også om den er lik den forrige (feilmeldinger).
+ */
+function announce(text, { now = false } = {}) {
+  clearTimeout(state.announceTimer);
+  const wait = now ? 0 : state.announcedAt + ANNOUNCE_GAP_MS - Date.now();
+  if (wait > 0) {
+    state.announceTimer = setTimeout(() => announce(text), wait);
+    return;
+  }
+  if (text === state.announced && !now) return;
+  const repeated = text === state.announced;
   state.announced = text;
-  state.announcedAt = now;
-  el.announcer.textContent = text;
+  state.announcedAt = Date.now();
+  if (repeated) {
+    // Samme tekst på nytt leses bare opp hvis feltet først tømmes.
+    el.announcer.textContent = '';
+    state.announceTimer = setTimeout(() => {
+      el.announcer.textContent = text;
+    }, 100);
+  } else {
+    el.announcer.textContent = text;
+  }
 }
 
-function updateAnnouncement() {
+function updateAnnouncement(now = false) {
   if (!state.target) return;
   const { store, distance } = state.target;
   if (el.app.dataset.arrived === 'true') {
-    announce(`${store.name}. Du er framme.`);
+    announce(`${store.name}. Du er framme.`, { now });
     return;
   }
   const heading = currentHeading();
   const direction =
     heading === null ? `retning ${compassWord(state.bearing)}` : relativeWord(state.bearing - heading);
-  announce(`${store.name}, ${formatDistance(distance)}, ${direction}.`);
+  announce(`${store.name}, ${formatDistance(distance)}, ${direction}.`, { now });
 }
 
 // ---------- Hendelser ----------
@@ -385,6 +399,9 @@ document.addEventListener('visibilitychange', () => {
   navigator.geolocation.clearWatch(state.watchId);
   state.watchId = navigator.geolocation.watchPosition(onPosition, onPositionError, GEO_OPTIONS);
 });
+
+// Hent butikklisten mens brukeren ser på startskjermen.
+loadStoresOnce().catch(() => {});
 
 // Er både posisjon og kompass allerede tillatt, går vi rett til pila uten startknapp.
 // (På iOS må kompasset godkjennes med et trykk, så der blir knappen stående.)
