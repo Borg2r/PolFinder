@@ -1,11 +1,16 @@
 // Henter Vinmonopol-butikker fra OpenStreetMap (Overpass API) og gjør dem om til
 // den enkle lista appen bruker. Brukes av scripts/update-stores.mjs.
 
-/** Offentlige Overpass-tjenere, prøvd i rekkefølge. */
+/**
+ * Offentlige Overpass-tjenere, prøvd i rekkefølge. Fra GitHubs byggemaskiner
+ * avviser hovedtjeneren ofte forbindelsen med en gang, mens maps.mail.ru svarer,
+ * men kan bruke et drøyt minutt. Derfor står den som nummer to, og tidsgrensen
+ * per forsøk må være romslig.
+ */
 export const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
-  'https://overpass.private.coffee/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
 ];
 
 // Fastlands-Norge (sør, vest, nord, øst). Merkevaren finnes bare i Norge, så en
