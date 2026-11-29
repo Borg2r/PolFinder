@@ -21,7 +21,9 @@ const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json',
   '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2',
 };
+let stalled = false; // true = ta imot forespørsler uten å svare (hengende nett)
 const server = http.createServer((req, res) => {
+  if (stalled) return;
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   if (p.endsWith('/')) p += 'index.html';
   const file = path.join(ROOT, p);
@@ -74,9 +76,9 @@ const hold = async (page, type, init, extra) => {
  * @param {object|string|null} stores  objekt = innhold i stores.json, 'real' = fila i repoet,
  *   'fail' = HTTP 500, 'hang' = svarer aldri
  */
-async function open(browser, { platform = 'android', position = OSLO, grant = true, stores = STORES, viewport = { width: 390, height: 844 }, colorScheme = 'light', orientation, slowFix = 0 } = {}) {
+async function open(browser, { platform = 'android', position = OSLO, grant = true, stores = STORES, viewport = { width: 390, height: 844 }, colorScheme = 'light', orientation, slowFix = 0, serviceWorkers = 'block' } = {}) {
   const context = await browser.newContext({
-    viewport, deviceScaleFactor: 1, colorScheme, hasTouch: true, isMobile: true, serviceWorkers: 'block',
+    viewport, deviceScaleFactor: 1, colorScheme, hasTouch: true, isMobile: true, serviceWorkers,
     geolocation: position || undefined, permissions: grant ? ['geolocation'] : [],
   });
   const page = await context.newPage();
@@ -131,8 +133,12 @@ async function open(browser, { platform = 'android', position = OSLO, grant = tr
     check('start: alt får plass uten rulling', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight + 1));
     await page.screenshot({ path: `${SHOTS}/01-start.png` });
 
-    await page.locator('#start').click();
+    await page.locator('#start').focus();
+    await page.keyboard.press('Enter');
     await untilView(page, 'tracking');
+    check('tastatur: fokus flyttes til overskriften når startknappen forsvinner', (await page.evaluate(() => document.activeElement.id)) === 'title');
+    const shapes = await page.evaluate(() => [...document.querySelectorAll('.compass svg *')].filter((n) => n.getBBox && getComputedStyle(n).opacity !== '0' && !n.children.length).map((n) => n.tagName));
+    check('midten viser bare en pil', shapes.length === 1 && shapes[0] === 'path' && (await page.locator('.compass svg *').count()) === 3, JSON.stringify(shapes));
     check('iOS: tillatelsen prøves stille ved lasting og spørres fra trykket', (await page.evaluate(() => window.__permissionCalls)) === 2);
     check('mål: nærmeste butikk øverst', (await text(page, 'title')) === 'Vinmonopolet Oslo City', await text(page, 'title'));
     check('mål: avstand (og adresse når den finnes)', /^1[2-4]0 m · Stenersgata 1$/.test(await text(page, 'meta')), await text(page, 'meta'));
@@ -144,7 +150,6 @@ async function open(browser, { platform = 'android', position = OSLO, grant = tr
     const d = await decl(page, OSLO.latitude, OSLO.longitude);
     await hold(page, 'deviceorientation', { alpha: 12, beta: 30, gamma: 2, absolute: false }, { webkitCompassHeading: 100, webkitCompassAccuracy: 10 });
     check('iOS: pila = peiling − (magnetisk kurs + misvisning)', Math.abs(angleDiff(await rotationOf(page), bearing - (100 + d))) < 1.5, `vist ${await rotationOf(page)}, ventet ${(bearing - 100 - d).toFixed(1)}`);
-    check('iOS: nord-merket dreies til −kurs', Math.abs(angleDiff(await rotationOf(page, 'dial'), -(100 + d))) < 1.5);
     check('hint: skjult når alt virker', await page.locator('#hint').isHidden());
     await page.screenshot({ path: `${SHOTS}/02-tracking.png` });
 
@@ -178,7 +183,7 @@ async function open(browser, { platform = 'android', position = OSLO, grant = tr
     const bearing = await geo(page, 'bearingDeg', OSLO.latitude, OSLO.longitude, bearingOsloCity.lat, bearingOsloCity.lon);
     await page.waitForTimeout(500);
     check('avslått kompass: butikk og lenke vises likevel', (await text(page, 'title')) === 'Vinmonopolet Oslo City' && (await page.locator('#directions').isVisible()));
-    check('avslått kompass: hintet forklarer og sier hvordan man blir spurt igjen', /avslått.*nord opp.*Lukk nettleseren helt/.test(await text(page, 'hint')), await text(page, 'hint'));
+    check('avslått kompass: hintet forklarer og sier hvordan man blir spurt igjen', /ikke fått tilgang til kompasset.*nord opp.*Lukk nettleseren helt/.test(await text(page, 'hint')), await text(page, 'hint'));
     check('avslått kompass: pila viser peilingen med nord opp', Math.abs(angleDiff(await rotationOf(page), bearing)) < 1.5);
     await context.close();
   }
@@ -293,8 +298,8 @@ async function open(browser, { platform = 'android', position = OSLO, grant = tr
     check('avslått posisjon: starter ikke av seg selv', (await view(page)) === 'start');
     await page.locator('#start').click();
     await untilView(page, 'error');
-    check('avslått posisjon: feilmelding med «Prøv igjen»', (await text(page, 'title')) === 'Posisjon er avslått' && (await text(page, 'start')) === 'Prøv igjen' && (await page.locator('#start').isVisible()));
-    check('avslått posisjon: lest opp for skjermleser', /^Posisjon er avslått\./.test(await text(page, 'announcer')));
+    check('avslått posisjon: feilmelding med «Prøv igjen»', (await text(page, 'title')) === 'Ingen tilgang til posisjon' && (await text(page, 'start')) === 'Prøv igjen' && (await page.locator('#start').isVisible()));
+    check('avslått posisjon: lest opp for skjermleser', /^Ingen tilgang til posisjon\./.test(await text(page, 'announcer')));
     await page.screenshot({ path: `${SHOTS}/07-denied.png` });
     const loads = log.loads;
     await page.locator('#start').click();
@@ -306,14 +311,14 @@ async function open(browser, { platform = 'android', position = OSLO, grant = tr
     await context.close();
   }
 
-  // 10) Butikklisten lar seg ikke hente → feil, én forespørsel per forsøk, og «Prøv igjen» virker
+  // 10) Butikklista lar seg ikke hente → feil, én forespørsel per forsøk, og «Prøv igjen» virker
   {
     const { context, page, log } = await open(browser, { stores: 'fail' });
     let requests = 0;
     page.on('request', (r) => { if (r.url().endsWith('/data/stores.json')) requests += 1; });
     await page.goto(base);
     await untilView(page, 'error');
-    check('butikkliste nede: tydelig feilmelding', (await text(page, 'title')) === 'Fikk ikke hentet butikklisten' && (await page.locator('#start').isVisible()));
+    check('butikkliste nede: tydelig feilmelding', (await text(page, 'title')) === 'Fikk ikke hentet butikklista' && (await page.locator('#start').isVisible()));
     await context.setGeolocation({ latitude: 59.914, longitude: 10.7522, accuracy: 12 });
     await page.waitForTimeout(2500);
     check('butikkliste nede: maser ikke på tjeneren mens feilen vises', requests <= 2, `${requests} forespørsler`);
@@ -324,15 +329,15 @@ async function open(browser, { platform = 'android', position = OSLO, grant = tr
     await context.close();
   }
 
-  // 11) Butikklisten henger → gir opp etter ti sekunder i stedet for å stå og vente
+  // 11) Butikklista henger → gir opp etter ti sekunder i stedet for å stå og vente
   {
     const { context, page } = await open(browser, { stores: 'hang' });
     await page.goto(base);
     await untilView(page, 'locating');
     await page.waitForTimeout(1500);
-    check('butikkliste henger: sier hva som skjer mens den venter', (await text(page, 'meta')) === 'Henter butikklisten …', await text(page, 'meta'));
+    check('butikkliste henger: sier hva som skjer mens den venter', (await text(page, 'meta')) === 'Henter butikklista …', await text(page, 'meta'));
     await untilView(page, 'error', 12000);
-    check('butikkliste henger: feilmelding etter tidsgrensa', (await text(page, 'title')) === 'Fikk ikke hentet butikklisten');
+    check('butikkliste henger: feilmelding etter tidsgrensa', (await text(page, 'title')) === 'Fikk ikke hentet butikklista');
     await context.close();
   }
 
@@ -346,7 +351,7 @@ async function open(browser, { platform = 'android', position = OSLO, grant = tr
     await context.close();
   }
 
-  // 13) Den ekte butikklisten: laster, ingen feil, og ingenting sendes ut av siden
+  // 13) Den ekte butikklista: laster, ingen feil, og ingenting sendes ut av siden
   {
     const { context, page, log } = await open(browser, { stores: 'real' });
     await page.goto(base);
@@ -359,7 +364,40 @@ async function open(browser, { platform = 'android', position = OSLO, grant = tr
     await context.close();
   }
 
-  // 14) Skjermstørrelser: langt navn, liten telefon, nettbrett
+  // 14) Forstørret tekst på en liten telefon: pila beholder plassen sin, siden ruller heller
+  {
+    const { context, page } = await open(browser, { viewport: { width: 375, height: 667 }, stores: { stores: [{ id: 'x', name: 'Vinmonopolet Kristiansund sentrum', lat: 59.9145, lon: 10.7522 }] } });
+    await page.goto(base);
+    await untilView(page, 'tracking');
+    await page.evaluate(() => { document.documentElement.style.fontSize = '150%'; });
+    await page.waitForTimeout(4600); // til hintet om manglende kompass vises
+    const m = await page.evaluate(() => ({ svg: document.querySelector('.compass svg').getBoundingClientRect().width, hint: !document.getElementById('hint').hidden, sw: document.documentElement.scrollWidth, w: innerWidth }));
+    check('forstørret tekst (150 %): pila krymper ikke bort', m.hint && m.svg >= 150 && m.sw <= m.w, JSON.stringify(m));
+    await page.screenshot({ path: `${SHOTS}/09-stor-tekst.png` });
+    await context.close();
+  }
+
+  // 15) Service worker: nettet henger etter første besøk → appen og butikklista hentes fra lageret
+  {
+    const { context, page, log } = await open(browser, { stores: 'real', serviceWorkers: 'allow' });
+    await page.goto(base);
+    await untilView(page, 'tracking');
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 8000 }).catch(() => {});
+    const cachedFiles = await page.evaluate(async () => (await (await caches.open('polfinder-v2')).keys()).length);
+    check('service worker: installert, styrer siden og har lagret appen', (await page.evaluate(() => navigator.serviceWorker.controller !== null)) && cachedFiles >= 13, `${cachedFiles} filer`);
+    stalled = true;
+    const started = Date.now();
+    await page.reload({ waitUntil: 'commit', timeout: 20000 }).catch(() => {});
+    await untilView(page, 'tracking', 25000);
+    const seconds = (Date.now() - started) / 1000;
+    check('service worker: på hengende nett starter appen fra lageret', (await view(page)) === 'tracking' && /^Vinmonopolet /.test(await text(page, 'title')), `${seconds.toFixed(1)} s, visning ${await view(page)}`);
+    stalled = false;
+    check('service worker: ingen konsollfeil', log.errors.length === 0, log.errors.join(' | '));
+    await context.close();
+  }
+
+  // 16) Skjermstørrelser: langt navn, liten telefon, nettbrett
   for (const [name, viewport] of [['liten', { width: 320, height: 568 }], ['nettbrett', { width: 820, height: 1180 }]]) {
     const long = { stores: [{ id: 'x', name: 'Vinmonopolet Kristiansand Sørlandssenteret', lat: 59.9145, lon: 10.7522, addr: 'Barstølveien 31–35' }] };
     const { context, page } = await open(browser, { viewport, stores: long });
@@ -378,6 +416,7 @@ async function open(browser, { platform = 'android', position = OSLO, grant = tr
   }
 
   await browser.close();
+  server.closeAllConnections?.();
   server.close();
   const failed = results.filter((r) => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} bestått. Skjermbilder: ${SHOTS}`);

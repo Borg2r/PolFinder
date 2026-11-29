@@ -1,4 +1,4 @@
-// Leser butikklisten som følger med appen (data/stores.json).
+// Leser butikklista som følger med appen (data/stores.json).
 // Lista fornyes ukentlig av scripts/update-stores.mjs via GitHub Actions.
 
 const SNAPSHOT_URL = new URL('../data/stores.json', import.meta.url);
@@ -15,7 +15,7 @@ function isValidStore(store) {
 }
 
 /**
- * Henter butikklisten: [{ id, name, lat, lon, addr?, city? }].
+ * Henter butikklista: [{ id, name, lat, lon, addr?, city? }].
  * Kaster en feil hvis fila ikke lar seg hente innen ti sekunder eller er tom,
  * slik at appen kan si fra og la brukeren prøve igjen.
  */
@@ -27,7 +27,7 @@ export async function loadStores({ fetchImpl = fetch, timeoutMs = TIMEOUT_MS } =
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
     const stores = Array.isArray(data?.stores) ? data.stores.filter(isValidStore) : [];
-    if (!stores.length) throw new Error('butikklisten er tom');
+    if (!stores.length) throw new Error('butikklista er tom');
     return stores;
   } finally {
     clearTimeout(timer);

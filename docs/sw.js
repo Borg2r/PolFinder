@@ -1,7 +1,12 @@
-// Service worker: nett først, mellomlager som reserve. Da får brukeren alltid
-// siste versjon når det er dekning, og appen (med butikklisten) virker uten.
+// Service worker: nett først, mellomlager som reserve. Da får brukeren siste
+// versjon når det er dekning, og appen (med butikklista) virker uten.
+//
+// Finnes det en lagret kopi, venter vi høyst noen sekunder på nettet. På en
+// forbindelse som henger (kjeller, fjell, tog) svarer vi da fra lageret, mens
+// nettforespørselen får gå ferdig i bakgrunnen og fornyer kopien til neste gang.
 
 const CACHE = 'polfinder-v2';
+const NETWORK_WAIT_MS = 3000;
 const SHELL = [
   './',
   'index.html',
@@ -36,27 +41,28 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+async function respond(event) {
+  const { request } = event;
+  const cache = await caches.open(CACHE);
+  const navigation = request.mode === 'navigate';
+  const cached =
+    (await cache.match(request, { ignoreSearch: navigation })) ?? (navigation ? await cache.match('index.html') : undefined);
+
+  const network = fetch(request).then((response) => {
+    if (response.ok && response.type === 'basic') event.waitUntil(cache.put(request, response.clone()));
+    return response;
+  });
+  if (!cached) return network;
+
+  // La nettforespørselen leve videre selv om vi svarer fra lageret.
+  event.waitUntil(network.catch(() => {}));
+  const patience = new Promise((resolve) => setTimeout(() => resolve(cached), NETWORK_WAIT_MS));
+  return Promise.race([network.catch(() => cached), patience]);
+}
+
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   if (new URL(request.url).origin !== self.location.origin) return;
-
-  event.respondWith(
-    (async () => {
-      const cache = await caches.open(CACHE);
-      try {
-        const response = await fetch(request);
-        if (response.ok && response.type === 'basic') cache.put(request, response.clone());
-        return response;
-      } catch (error) {
-        const cached = await cache.match(request, { ignoreSearch: request.mode === 'navigate' });
-        if (cached) return cached;
-        if (request.mode === 'navigate') {
-          const shell = await cache.match('index.html');
-          if (shell) return shell;
-        }
-        throw error;
-      }
-    })(),
-  );
+  event.respondWith(respond(event));
 });

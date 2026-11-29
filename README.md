@@ -5,10 +5,10 @@ en pil som peker dit, og nederst en lenke til veibeskrivelse i Google Maps.
 
 Appen er en ren statisk nettside (HTML, CSS og JavaScript uten byggetrinn eller
 avhengigheter) og krever ingen innlogging. Posisjonen din brukes bare i nettleseren:
-butikklisten følger med appen, og siden gjør ingen oppslag mot andre tjenere.
+butikklista følger med appen, og siden gjør ingen oppslag mot andre tjenere.
 Trykker du på lenka til Google Maps, er det Google som viser veien videre.
 
-Uoffisiell tjeneste, ikke tilknyttet AS Vinmonopolet.
+Uoffisiell tjeneste, ikke tilknyttet Vinmonopolet.
 
 ## Slik virker den
 
@@ -22,7 +22,7 @@ Uoffisiell tjeneste, ikke tilknyttet AS Vinmonopolet.
 | Butikkliste | `docs/data/stores.json`, `docs/js/stores.js` | Alle Vinmonopol med navn og koordinater, hentet fra OpenStreetMap |
 | Frakoblet bruk | `docs/sw.js`, `docs/manifest.webmanifest` | Kan legges på Hjem-skjermen og virker uten dekning |
 
-Uten kompass (PC, eller avslått tilgang) viser pila retningen med nord opp. På iPhone må
+Uten kompass (PC, eller når nettleseren ikke har fått tilgang) viser pila retningen med nord opp. På iPhone må
 kompasset godkjennes med et trykk hver gang appen åpnes. Det er Safari som krever det.
 
 ## Publisering
@@ -39,7 +39,7 @@ Nettstedet ligger i `docs/` og er laget for GitHub Pages.
    Deretter publiseres siden ved hver push til standardgreina og hver mandag, på
    `https://borg2r.github.io/PolFinder/`.
 5. **Eget domene (polfinder.no):** legg først inn domenet under Settings → Pages → Custom domain,
-   og sett deretter disse DNS-pekerne hos domeneleverandøren:
+   og sett deretter disse DNS-oppføringene hos domeneleverandøren:
 
    | Type | Navn | Verdi |
    | --- | --- | --- |
@@ -53,7 +53,7 @@ Nettstedet ligger i `docs/` og er laget for GitHub Pages.
 Arbeidsflyten `.github/workflows/publish.yml` sjekker selv om Pages er slått på, og hopper
 over publiseringen (uten å feile) så lenge det ikke er gjort.
 
-## Butikklisten
+## Butikklista
 
 `scripts/update-stores.mjs` henter alle butikker i Norge som er merket som Vinmonopol i
 OpenStreetMap, og skriver `docs/data/stores.json`. Skriptet slår sammen butikker som er
@@ -61,8 +61,9 @@ kartlagt to ganger, og avviser svar som ser ufullstendige ut (under 250 butikker
 kraftig fall fra forrige liste, eller kartdata eldre enn en uke).
 
 Arbeidsflyten kjører skriptet hver mandag og når den startes for hånd, og lagrer
-endringer som en egen commit. GitHub slår av tidsplanen etter 60 dager uten aktivitet i
-repoet. Den kan slås på igjen under Actions.
+endringer som en egen commit. Feiler hentingen, står det en advarsel på kjøringen under
+Actions. GitHub slår av tidsplanen etter 60 dager uten aktivitet i repoet. Den kan slås
+på igjen samme sted.
 
 ```sh
 npm run update-stores

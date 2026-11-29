@@ -13,7 +13,6 @@ const el = {
   meta: document.getElementById('meta'),
   hint: document.getElementById('hint'),
   arrow: document.getElementById('arrow'),
-  dial: document.getElementById('dial'),
   start: document.getElementById('start'),
   directions: document.getElementById('directions'),
   announcer: document.getElementById('announcer'),
@@ -30,7 +29,7 @@ const GEO_OPTIONS = { enableHighAccuracy: true, maximumAge: 5000, timeout: 30_00
 
 const state = {
   view: 'start',
-  stores: null,                      // butikklisten når den er lastet
+  stores: null,                      // butikklista når den er lastet
   storesLoading: null,
   position: null,                    // { lat, lon, accuracy } – nullstilles ved hvert nytt forsøk
   declination: 0,
@@ -42,9 +41,7 @@ const state = {
   calibrationTipUntil: 0,
   reloadOnRetry: false,              // «Prøv igjen» må laste siden på nytt
   arrowShown: 0,
-  dialShown: 0,
   drawnArrow: null,
-  drawnDial: null,
   watchId: null,
   locateTimer: null,
   stopCompass: null,
@@ -62,7 +59,11 @@ function setView(view) {
   state.view = view;
   el.app.dataset.view = view;
   const tracking = view === 'tracking';
-  el.start.hidden = tracking || view === 'locating';
+  const hideStart = tracking || view === 'locating';
+  // Knappen som har fokus forsvinner: flytt fokus til overskriften, så tastatur
+  // og skjermleser fortsetter derfra i stedet for fra toppen av siden.
+  if (hideStart && document.activeElement === el.start) el.title.focus({ preventScroll: true });
+  el.start.hidden = hideStart;
   el.directions.hidden = !tracking;
   if (tracking) {
     startRendering();
@@ -96,7 +97,7 @@ function showError(title, meta) {
 
 // ---------- Butikkliste ----------
 
-/** Laster butikklisten én gang. Mislykkes det, prøves det på nytt ved neste kall. */
+/** Laster butikklista én gang. Mislykkes det, prøves det på nytt ved neste kall. */
 function loadStoresOnce() {
   state.storesLoading ??= loadStores().then(
     (stores) => (state.stores = stores),
@@ -180,8 +181,32 @@ function onCompass(reading) {
 function startGeolocation() {
   stopGeolocation();
   state.watchId = navigator.geolocation.watchPosition(onPosition, onPositionError, GEO_OPTIONS);
-  // Enkelte nettlesere (bl.a. iOS-apper på Hjem-skjermen) kan la være å svare i det hele tatt.
-  state.locateTimer = setTimeout(() => {
+  armLocateWatchdog();
+}
+
+/**
+ * Sier fra hvis posisjonen lar vente på seg. Enkelte nettlesere (bl.a. iOS-apper
+ * på Hjem-skjermen) kan la være å svare i det hele tatt. Står nettleserens
+ * spørsmål om tilgang fortsatt ubesvart når tida er ute, venter vi én runde til,
+ * så brukeren ikke får en feilmelding bak spørsmålet.
+ */
+function armLocateWatchdog(extended = false) {
+  clearTimeout(state.locateTimer);
+  state.locateTimer = setTimeout(async () => {
+    const timer = state.locateTimer;
+    let asking = false;
+    if (!extended) {
+      try {
+        asking = (await navigator.permissions.query({ name: 'geolocation' })).state === 'prompt';
+      } catch {
+        // Permissions API mangler: gå rett til meldingen.
+      }
+      if (state.locateTimer !== timer) return; // et nytt forsøk har tatt over
+    }
+    if (asking) {
+      armLocateWatchdog(true);
+      return;
+    }
     if (!state.position && state.view === 'locating') {
       showError('Finner ikke posisjonen', 'Sjekk at posisjonstjenester er slått på, og prøv igjen – gjerne under åpen himmel.');
     }
@@ -202,7 +227,7 @@ function onPositionError(error) {
     // Safari husker et avslag så lenge siden er åpen, så et nytt forsøk må laste siden på nytt.
     state.reloadOnRetry = true;
     showError(
-      'Posisjon er avslått',
+      'Ingen tilgang til posisjon',
       'PolFinder trenger posisjonen din for å peke mot nærmeste pol. Tillat posisjon for nettleseren og for dette nettstedet i innstillingene, og prøv igjen. Åpnet du lenka inne i en annen app? Åpne PolFinder.no i Safari eller Chrome i stedet.',
     );
     return;
@@ -222,13 +247,13 @@ async function onPosition({ coords }) {
   state.declination = declination(coords.latitude, coords.longitude);
 
   if (!state.stores) {
-    if (state.view === 'locating') setText(el.meta, 'Henter butikklisten …');
+    if (state.view === 'locating') setText(el.meta, 'Henter butikklista …');
     try {
       await loadStoresOnce();
     } catch {
       // Uten butikkliste er det ingenting å peke på. Stopp posisjonen til brukeren prøver igjen.
       stopGeolocation();
-      showError('Fikk ikke hentet butikklisten', 'Sjekk nettforbindelsen og prøv igjen.');
+      showError('Fikk ikke hentet butikklista', 'Sjekk nettforbindelsen og prøv igjen.');
       return;
     }
   }
@@ -263,7 +288,6 @@ function updateTarget() {
     // Første mål: sett pila rett på plass i stedet for å la den sveipe inn fra null.
     const heading = currentHeading() ?? 0;
     state.arrowShown = state.bearing - heading;
-    state.dialShown = -heading;
     setView('tracking');
   }
   updateHint();
@@ -289,7 +313,7 @@ function updateHint() {
   if (accuracy > COARSE_ACCURACY_M) {
     text = `Posisjonen er omtrentlig (± ${Math.round(accuracy / 1000)} km). Slå på nøyaktig posisjon for riktig retning.`;
   } else if (state.compass === 'denied') {
-    text = 'Kompasset er avslått, så pila viser retningen med nord opp. Lukk nettleseren helt og åpne siden på nytt for å bli spurt igjen.';
+    text = 'PolFinder har ikke fått tilgang til kompasset, så pila viser retningen med nord opp. Lukk nettleseren helt og åpne siden på nytt for å bli spurt igjen.';
   } else if (state.compass === 'missing') {
     text = 'Får ikke kontakt med kompasset, så pila viser retningen med nord opp.';
   } else if (state.compass === 'on' && state.poorCompass) {
@@ -315,22 +339,16 @@ function render(now) {
   const dt = Math.min(0.25, Math.max(0, (now - state.lastFrame) / 1000));
   state.lastFrame = now;
 
-  // Vinklene holdes «uavviklet» (kan passere 360), og hvert steg tar korteste vei.
+  // Vinkelen holdes «uavviklet» (kan passere 360), og hvert steg tar korteste vei.
   // Dermed snurrer aldri pila en hel runde når kursen passerer nord.
   const heading = currentHeading() ?? 0;
   const blend = 1 - Math.exp(-dt / SMOOTHING_S);
   state.arrowShown += angleDiff(state.arrowShown, state.bearing - heading) * blend;
-  state.dialShown += angleDiff(state.dialShown, -heading) * blend;
 
   const arrow = state.arrowShown.toFixed(1);
   if (arrow !== state.drawnArrow) {
     el.arrow.setAttribute('transform', `rotate(${arrow})`);
     state.drawnArrow = arrow;
-  }
-  const dial = state.dialShown.toFixed(1);
-  if (dial !== state.drawnDial) {
-    el.dial.setAttribute('transform', `rotate(${dial})`);
-    state.drawnDial = dial;
   }
   state.frame = requestAnimationFrame(render);
 }
@@ -396,11 +414,15 @@ el.start.addEventListener('click', begin);
 // overvåkingen kan bli hengende etterpå. Start den på nytt når brukeren er tilbake.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || state.watchId === null) return;
+  if (!state.position) {
+    startGeolocation(); // fortsatt på leting: start klokka på nytt også
+    return;
+  }
   navigator.geolocation.clearWatch(state.watchId);
   state.watchId = navigator.geolocation.watchPosition(onPosition, onPositionError, GEO_OPTIONS);
 });
 
-// Hent butikklisten mens brukeren ser på startskjermen.
+// Hent butikklista mens brukeren ser på startskjermen.
 loadStoresOnce().catch(() => {});
 
 // Er både posisjon og kompass allerede tillatt, går vi rett til pila uten startknapp.

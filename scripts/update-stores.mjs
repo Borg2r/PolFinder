@@ -3,7 +3,7 @@
 //
 //   node scripts/update-stores.mjs
 //
-// Fila skrives bare når butikklisten faktisk er endret, og aldri når svaret ser
+// Fila skrives bare når butikklista faktisk er endret, og aldri når svaret ser
 // ufullstendig ut (for få butikker, eller et kraftig fall fra forrige liste).
 
 import { readFile, writeFile } from 'node:fs/promises';
@@ -71,7 +71,7 @@ if (problems.length) {
 }
 
 if (JSON.stringify(previous) === JSON.stringify(stores)) {
-  console.log('Ingen endringer i butikklisten.');
+  console.log('Ingen endringer i butikklista.');
   process.exit(0);
 }
 

@@ -17,9 +17,9 @@ test('loadStores henter data/stores.json og siler bort ugyldige rader', async ()
 });
 
 test('loadStores feiler tydelig når lista mangler, er tom eller tjeneren svarer med feil', async () => {
-  await assert.rejects(loadStores({ fetchImpl: async () => json({ stores: [] }) }), /butikklisten er tom/);
-  await assert.rejects(loadStores({ fetchImpl: async () => json({}) }), /butikklisten er tom/);
-  await assert.rejects(loadStores({ fetchImpl: async () => json(null) }), /butikklisten er tom/);
+  await assert.rejects(loadStores({ fetchImpl: async () => json({ stores: [] }) }), /butikklista er tom/);
+  await assert.rejects(loadStores({ fetchImpl: async () => json({}) }), /butikklista er tom/);
+  await assert.rejects(loadStores({ fetchImpl: async () => json(null) }), /butikklista er tom/);
   await assert.rejects(loadStores({ fetchImpl: async () => json('nei', 404) }), /HTTP 404/);
   await assert.rejects(loadStores({ fetchImpl: async () => { throw new TypeError('Failed to fetch'); } }), /Failed to fetch/);
 });
@@ -30,7 +30,7 @@ test('loadStores gir opp når svaret lar vente på seg', async () => {
   await assert.rejects(loadStores({ fetchImpl, timeoutMs: 20 }), { name: 'AbortError' });
 });
 
-test('den medfølgende butikklisten er gyldig og dekker hele landet', async () => {
+test('den medfølgende butikklista er gyldig og dekker hele landet', async () => {
   const { readFile } = await import('node:fs/promises');
   const data = JSON.parse(await readFile(new URL('../docs/data/stores.json', import.meta.url), 'utf8'));
   const stores = await loadStores({ fetchImpl: async () => json(data) });

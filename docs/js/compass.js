@@ -6,7 +6,7 @@ import { readHeading } from './heading.js';
  * Har nettleseren en egen tillatelse for bevegelsessensorene?
  * Gjelder iOS Safari (krever trykk og spør brukeren) og nyere Chromium.
  */
-export function compassHasPermissionApi() {
+function compassHasPermissionApi() {
   return (
     typeof DeviceOrientationEvent !== 'undefined' &&
     typeof DeviceOrientationEvent.requestPermission === 'function'
@@ -57,8 +57,9 @@ export function watchCompass(onReading) {
     const reading = readHeading(event, screenAngle());
     if (reading) onReading(reading);
   };
-  // Chromium sender absolutte vinkler i en egen hendelse; iOS (webkitCompassHeading)
-  // og Firefox bruker den vanlige. Relative hendelser siles bort i readHeading.
+  // Android-nettlesere (Chrome, Samsung, Firefox) sender absolutte vinkler i
+  // «deviceorientationabsolute». iOS gir webkitCompassHeading i den vanlige
+  // hendelsen. Relative hendelser siles bort i readHeading.
   const types = ['deviceorientation'];
   if ('ondeviceorientationabsolute' in window) types.push('deviceorientationabsolute');
   for (const type of types) window.addEventListener(type, handle);

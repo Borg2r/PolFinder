@@ -14,7 +14,6 @@
   --fg: #0f2a1e;
   --muted: #4c6157;
   --arrow: #14432f;
-  --ring: #b9c2b1;
   --foil: #8d6410;
   --on-fg: #eef0e4;
   --focus: #1c6b4a;
@@ -29,8 +28,7 @@
     --fg: #eef0e4;
     --muted: #a9bbb0;
     --arrow: #f2ecd6;
-    --ring: #2f4b3e;
-    --foil: #dcae4f;
+      --foil: #dcae4f;
     --on-fg: #0b2018;
     --focus: #8fd3b0;
     color-scheme: dark;
@@ -70,7 +68,9 @@ body {
   max-width: 34rem;
   margin-inline: auto;
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
+  /* Pila får alltid en viss plass. Blir det for trangt (liten skjerm, forstørret
+     tekst), ruller siden heller enn at pila krymper bort. */
+  grid-template-rows: auto auto minmax(min(60vw, 12rem), 1fr) auto auto;
   gap: 0.75rem;
   padding-block: calc(env(safe-area-inset-top, 0px) + 0.9rem) calc(env(safe-area-inset-bottom, 0px) + 1rem);
   padding-left: max(1.25rem, env(safe-area-inset-left, 0px));
@@ -78,6 +78,12 @@ body {
 }
 
 /* ---------- Topp: merkenavn og butikknavn ---------- */
+
+.wordmark { grid-row: 1; }
+.target   { grid-row: 2; }
+.compass  { grid-row: 3; }
+.hint     { grid-row: 4; }
+.actions  { grid-row: 5; }
 
 .wordmark {
   margin: 0;
@@ -107,6 +113,12 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* Overskriften får fokus fra skript når startknappen forsvinner, så tastatur og
+   skjermleser fortsetter derfra. Den er ikke et betjeningselement: ingen ramme. */
+.target h1:focus {
+  outline: none;
+}
+
 .meta {
   margin: 0;
   font-size: 1.1rem;
@@ -132,36 +144,6 @@ body {
   overflow: visible;
 }
 
-.dial,
-.arrow {
-  transform-box: view-box;
-  transform-origin: 0 0;
-  will-change: transform;
-}
-
-.dial-ring {
-  fill: none;
-  stroke: var(--ring);
-  stroke-width: 1.5;
-}
-
-.dial-ticks line {
-  stroke: var(--ring);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-}
-
-.dial-north path {
-  fill: var(--foil);
-}
-
-.dial-north text {
-  fill: var(--foil);
-  font-family: var(--font);
-  font-size: 13px;
-  font-weight: 800;
-}
-
 .arrow path {
   fill: var(--arrow);
   stroke: var(--arrow);
@@ -174,7 +156,6 @@ body {
   opacity: 0;
 }
 
-.dial,
 .arrow path,
 .arrived {
   transition: opacity 0.3s ease;
@@ -185,12 +166,6 @@ body {
 .app[data-view="locating"] .arrow path,
 .app[data-view="error"] .arrow path {
   opacity: 0.22;
-}
-
-.app[data-view="start"] .dial-north,
-.app[data-view="locating"] .dial-north,
-.app[data-view="error"] .dial-north {
-  opacity: 0.35;
 }
 
 .app[data-view="locating"] .arrow path {
@@ -311,8 +286,13 @@ body {
   }
 
   .hint {
+    grid-row: 3;
     text-align: left;
     align-self: end;
+  }
+
+  .actions {
+    grid-row: 4;
   }
 
   .compass {
@@ -330,7 +310,6 @@ body {
     animation: none;
   }
 
-  .dial,
   .arrow path,
   .arrived {
     transition: none;

@@ -59,6 +59,11 @@ jobs:
         timeout-minutes: 10
         run: node scripts/update-stores.mjs
 
+      # Hentingen får feile uten å stoppe publiseringen, men ikke i det stille.
+      - name: Si fra om mislykket henting
+        if: steps.stores.outcome == 'failure'
+        run: echo "::warning title=Butikklista ble ikke oppdatert::Hentingen fra OpenStreetMap feilet. Den forrige lista er beholdt. Se loggen for steget over."
+
       # Etter hentingen, så testene også går god for en ny butikkliste før den lagres og publiseres.
       - name: Kjør tester
         run: npm test
@@ -67,14 +72,14 @@ jobs:
         if: steps.stores.outcome == 'success'
         run: |
           if git diff --quiet -- docs/data/stores.json; then
-            echo "Butikklisten er uendret."
+            echo "Butikklista er uendret."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/data/stores.json
           git commit -m "Oppdater butikkliste fra OpenStreetMap"
-          git push || echo "::warning::Greina endret seg underveis. Butikklisten publiseres nå og lagres ved neste kjøring."
+          git push || echo "::warning::Greina endret seg underveis. Butikklista publiseres nå og lagres ved neste kjøring."
 
       - name: Pakk nettstedet
         if: steps.pages.outputs.deploy == 'true'
