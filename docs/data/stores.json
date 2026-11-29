@@ -1,10 +1,9 @@
 {
-  "generated": "2026-11-28T21:09:52.931Z",
+  "generated": "2026-11-29T06:21:32.975Z",
   "source": "OpenStreetMap via Overpass API",
   "license": "ODbL 1.0 – © OpenStreetMap-bidragsytere",
-  "count": 353,
+  "count": 351,
   "stores": [
-    {"id":"n14192178203","name":"Vinmonopolet","lat":59.66418,"lon":10.62952},
     {"id":"v114","name":"Vinmonopolet Aker brygge","lat":59.91068,"lon":10.72602},
     {"id":"v103","name":"Vinmonopolet Aksdal","lat":59.42217,"lon":5.44428},
     {"id":"v117","name":"Vinmonopolet Alna","lat":59.92551,"lon":10.84785},
@@ -121,7 +120,6 @@
     {"id":"v107","name":"Vinmonopolet Hovden","lat":59.56012,"lon":7.3525},
     {"id":"v469","name":"Vinmonopolet Hunstad","lat":67.28069,"lon":14.54377},
     {"id":"v179","name":"Vinmonopolet Husnes","lat":59.8612,"lon":5.75664},
-    {"id":"n14020091750","name":"Vinmonopolet Hvaler","lat":59.02751,"lon":11.0342},
     {"id":"v321","name":"Vinmonopolet Hvaler","lat":59.02559,"lon":11.03932},
     {"id":"v242","name":"Vinmonopolet Hønefoss","lat":60.16754,"lon":10.25675},
     {"id":"v356","name":"Vinmonopolet Høyanger","lat":61.21866,"lon":6.07277},
