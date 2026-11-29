@@ -98,15 +98,18 @@ function roughDistanceM(a, b) {
  * Samme butikk kartlagt to ganger? Det skjer når noen legger inn en butikk for
  * hånd uten å se at den allerede ligger der fra den faste importen.
  *
- * - Like butikknummer er alltid samme butikk, ulike er aldri det (to butikker
- *   kan ligge vegg i vegg, som Oslo City og Oslo S).
- * - Ellers: innen 75 m er det samme butikk. Bærer en av dem bare navnet
- *   «Vinmonopolet», holder 200 m. Har de nøyaktig samme navn, holder 1 km
+ * - Ulike butikknummer er aldri samme butikk (to butikker kan ligge vegg i vegg,
+ *   som Oslo City og Oslo S).
+ * - Like butikknummer er samme butikk når navnet er likt eller de ligger innen
+ *   1 km. Ulikt navn langt fra hverandre er en feil i kartet (nummeret er kopiert
+ *   til en annen butikk), og da er det to butikker.
+ * - Uten nummer på begge: innen 75 m er det samme butikk. Bærer en av dem bare
+ *   navnet «Vinmonopolet», holder 200 m. Har de nøyaktig samme navn, holder 1 km
  *   (typisk en butikk som har flyttet uten at det gamle punktet er ryddet bort).
  */
 function isDuplicate(a, b) {
-  if (a.ref && b.ref) return a.ref === b.ref;
   const distance = roughDistanceM(a, b);
+  if (a.ref && b.ref) return a.ref === b.ref && (a.name === b.name || distance < 1000);
   if (distance < 75) return true;
   if (distance < 200 && (a.name === BARE_NAME || b.name === BARE_NAME)) return true;
   return distance < 1000 && a.name === b.name && a.name !== BARE_NAME;
@@ -145,6 +148,12 @@ export function normalizeElements(elements, report = () => {}) {
 
     const index = found.findIndex((other) => isDuplicate(other, store));
     if (index === -1) {
+      // To ulike butikker med samme nummer i kartet: den siste får OSM-id, så id-ene forblir unike.
+      const twin = found.find((other) => other.id === store.id);
+      if (twin) {
+        report(`«${store.name}» (${store.osm}) har samme butikknummer (${ref}) som «${twin.name}» (${twin.osm}). Begge er med; nummeret bør rettes i OpenStreetMap`);
+        store.id = `${String(element.type ?? 'x')[0]}${element.id}`;
+      }
       found.push(store);
       continue;
     }

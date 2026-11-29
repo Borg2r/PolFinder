@@ -51,7 +51,7 @@ const userAgent = process.env.OVERPASS_USER_AGENT || 'vinmonopol-butikkliste/1.0
 
 const previous = await readPrevious();
 const { elements, timestamp, endpoint } = await runOverpass(countryQuery(), {
-  timeoutMs: 75_000,
+  timeoutMs: 45_000,
   rounds: 2,
   pauseMs: 40_000,
   maxAgeMs: MAX_DATA_AGE_MS,

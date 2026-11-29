@@ -119,6 +119,34 @@ test('normalizeElements rydder bort håndlagte dubletter av importerte butikker'
   assert.match(notes[1], /«Vinmonopolet Hvaler» \(node\/43\) med «Vinmonopolet Hvaler» \(node\/42\), 3\d\d m unna/);
 });
 
+test('normalizeElements beholder to ulike butikker som feilaktig deler butikknummer', () => {
+  const notes = [];
+  const stores = normalizeElements(
+    [
+      // Samme nummer i kartet, men ulike navn 700 km fra hverandre: to butikker.
+      node(50, 60.64081, 5.04205, { shop: 'alcohol', name: 'Vinmonopolet Radøy', branch: 'Radøy', 'ref:vinmonopolet': '433' }),
+      node(51, 65.97, 12.29, { shop: 'alcohol', name: 'Vinmonopolet Herøy', branch: 'Herøy', 'ref:vinmonopolet': '433' }),
+      // Samme nummer og samme navn langt unna: butikken har flyttet, én beholdes.
+      node(52, 59.0, 10.0, { shop: 'alcohol', name: 'Vinmonopolet Larvik', 'ref:vinmonopolet': '250' }),
+      node(53, 59.03, 10.03, { shop: 'alcohol', name: 'Vinmonopolet Larvik', 'ref:vinmonopolet': '250' }),
+      // Samme nummer, ulik skrivemåte, 120 m unna: samme butikk.
+      node(54, 59.83, 10.8, { shop: 'alcohol', name: 'Vinmonopolet Holmlia', 'ref:vinmonopolet': '122' }),
+      way(55, 59.8309, 10.8011, { shop: 'alcohol', name: 'Vinmonopolet Oslo, Holmlia', 'ref:vinmonopolet': '122' }),
+    ],
+    (message) => notes.push(message),
+  );
+  assert.deepEqual(stores.map((s) => `${s.id} ${s.name}`), [
+    'n51 Vinmonopolet Herøy',
+    'v122 Vinmonopolet Holmlia',
+    'v250 Vinmonopolet Larvik',
+    'v433 Vinmonopolet Radøy',
+  ]);
+  assert.equal(new Set(stores.map((s) => s.id)).size, stores.length, 'id-ene skal være unike');
+  assert.equal(notes.length, 3, notes.join(' | '));
+  assert.match(notes[0], /«Vinmonopolet Herøy» \(node\/51\) har samme butikknummer \(433\) som «Vinmonopolet Radøy» \(node\/50\)/);
+  assert.match(notes[1], /Slo sammen «Vinmonopolet Larvik» \(node\/53\) med «Vinmonopolet Larvik» \(node\/52\)/);
+});
+
 test('normalizeElements tåler tomt og ugyldig inndata', () => {
   assert.deepEqual(normalizeElements([]), []);
   assert.deepEqual(normalizeElements(undefined), []);
