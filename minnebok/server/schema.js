@@ -11,7 +11,7 @@ export const MIGRATIONS = [
   /* 1: grunnskjema */ `
   CREATE TABLE users (
     id            TEXT PRIMARY KEY,
-    phone         TEXT NOT NULL UNIQUE,            -- E.164, f.eks. +4791234567
+    email         TEXT NOT NULL UNIQUE,            -- normalisert: små bokstaver, uten luft
     name          TEXT NOT NULL DEFAULT '',
     created_at    INTEGER NOT NULL,
     last_login_at INTEGER
@@ -30,21 +30,21 @@ export const MIGRATIONS = [
   CREATE INDEX sessions_user ON sessions(user_id);
   CREATE INDEX sessions_expires ON sessions(expires_at);
 
-  -- Engangskoder: høyst én gyldig kode per telefonnummer, lagret som HMAC.
+  -- Engangskoder: høyst én gyldig kode per e-postadresse, lagret som HMAC.
   CREATE TABLE otp_codes (
-    phone      TEXT PRIMARY KEY,
+    email      TEXT PRIMARY KEY,
     code_hash  TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL,
     attempts   INTEGER NOT NULL DEFAULT 0
   ) STRICT;
 
-  -- Hendelser som telles for å begrense misbruk (sendte SMS, feil kode osv.).
+  -- Hendelser som telles for å begrense misbruk (sendte e-poster, feil kode osv.).
   -- Inneholder aldri koder eller meldingstekst.
   CREATE TABLE rate_events (
     id         INTEGER PRIMARY KEY,
-    kind       TEXT NOT NULL,                      -- f.eks. 'sms', 'sms_invite', 'verify_fail'
-    subject    TEXT NOT NULL,                      -- hva det telles på: telefonnummer, IP eller '*'
+    kind       TEXT NOT NULL,                      -- f.eks. 'code_mail', 'invite_mail', 'verify_fail'
+    subject    TEXT NOT NULL,                      -- hva det telles på: e-postadresse, IP eller '*'
     created_at INTEGER NOT NULL
   ) STRICT;
   CREATE INDEX rate_events_lookup ON rate_events(kind, subject, created_at);
@@ -65,19 +65,19 @@ export const MIGRATIONS = [
   ) STRICT, WITHOUT ROWID;
   CREATE INDEX memberships_user ON memberships(user_id);
 
-  -- Invitasjon = et telefonnummer som får bli med. Når nummeret logger inn med
-  -- SMS-kode, blir invitasjonen til et medlemskap.
+  -- Invitasjon = en e-postadresse som får bli med. Når adressen logger inn med
+  -- engangskode, blir invitasjonen til et medlemskap.
   CREATE TABLE invites (
     id         TEXT PRIMARY KEY,
     family_id  TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
-    phone      TEXT NOT NULL,
+    email      TEXT NOT NULL,
     name       TEXT NOT NULL DEFAULT '',
     role       TEXT NOT NULL CHECK (role IN ('owner', 'editor', 'viewer')),
     created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
     created_at INTEGER NOT NULL,
-    UNIQUE (family_id, phone)
+    UNIQUE (family_id, email)
   ) STRICT;
-  CREATE INDEX invites_phone ON invites(phone);
+  CREATE INDEX invites_email ON invites(email);
 
   CREATE TABLE children (
     id              TEXT PRIMARY KEY,

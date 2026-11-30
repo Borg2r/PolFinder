@@ -1,4 +1,4 @@
-// Teller hendelser for å bremse misbruk: sendte SMS per nummer og IP, feil koder,
+// Teller hendelser for å bremse misbruk: sendte e-poster per adresse og IP, feil koder,
 // invitasjoner. Tellerne ligger i databasen, så en omstart nullstiller dem ikke.
 
 import { tooMany } from './http/respond.js';

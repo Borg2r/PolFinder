@@ -16,8 +16,8 @@ import { checkOrigin, clientIp, securityHeaders } from './http/security.js';
 import { serveStatic } from './http/static.js';
 import { createLimiter } from './limiter.js';
 import { createLogger } from './log.js';
+import { createMailProvider } from './mail/index.js';
 import { createMediaStore } from './media-store.js';
-import { createSmsProvider } from './sms/index.js';
 
 import registerAuth from './routes/auth.js';
 import registerBooks from './routes/books.js';
@@ -30,7 +30,7 @@ const MAINTENANCE_INTERVAL_MS = 60 * 60 * 1000;
 
 /**
  * @param {object} config fra loadConfig()
- * @param {object} [overrides] for tester: { db, sms, clock, log }
+ * @param {object} [overrides] for tester: { db, mail, clock, log }
  */
 export function createApp(config, overrides = {}) {
   const clock = overrides.clock ?? Date.now;
@@ -43,7 +43,7 @@ export function createApp(config, overrides = {}) {
   services.limiter = createLimiter(services);
   services.sessions = createSessions(services);
   services.media = createMediaStore(services);
-  services.sms = overrides.sms ?? createSmsProvider(services);
+  services.mail = overrides.mail ?? createMailProvider(services);
   /** Registrerer rydding som kjøres ved oppstart og deretter hver time. */
   services.onMaintenance = (task) => services.tasks.push(task);
   services.onMaintenance(() => services.sessions.purgeExpired());

@@ -76,19 +76,14 @@ export function loadConfig(env = process.env) {
   const inMemory = env.DATA_DIR === ':memory:';
   const dataDir = inMemory ? ':memory:' : resolve(env.DATA_DIR || 'data');
 
-  const smsProvider = choice(env, 'SMS_PROVIDER', ['console', 'twilio', 'sveve'], 'console');
-  if (production && smsProvider === 'console') {
-    throw new ConfigError('SMS_PROVIDER=console skriver kodene i loggen og kan ikke brukes i produksjon. Velg twilio eller sveve.');
+  const mailProvider = choice(env, 'MAIL_PROVIDER', ['console', 'smtp', 'resend'], 'console');
+  if (production && mailProvider === 'console') {
+    throw new ConfigError('MAIL_PROVIDER=console skriver kodene i loggen og kan ikke brukes i produksjon. Velg smtp eller resend.');
   }
-  // Utviklingsmodus viser koden i nettleseren. Aldri i produksjon, og bare når ingen SMS sendes.
+  // Utviklingsmodus viser koden i nettleseren. Aldri i produksjon.
   const dev = !production && env.MINNEBOK_DEV === '1';
   if (production && env.MINNEBOK_DEV === '1') {
     throw new ConfigError('MINNEBOK_DEV=1 kan ikke kombineres med NODE_ENV=production.');
-  }
-
-  const countryCodes = list(env, 'ALLOWED_COUNTRY_CODES');
-  for (const code of countryCodes) {
-    if (!/^\+[1-9]\d{0,3}$/.test(code)) throw new ConfigError(`ALLOWED_COUNTRY_CODES: «${code}» er ikke en landskode (f.eks. +47).`);
   }
 
   return {
@@ -96,7 +91,7 @@ export function loadConfig(env = process.env) {
     dev,
     port,
     host,
-    /** Adressen brukerne når appen på, uten skråstrek til slutt. Brukes i SMS-er og til å kjenne igjen egne forespørsler. */
+    /** Adressen brukerne når appen på, uten skråstrek til slutt. Brukes i e-poster og til å kjenne igjen egne forespørsler. */
     origin: publicUrl.origin,
     hostname: publicUrl.hostname,
     secure,
@@ -108,28 +103,27 @@ export function loadConfig(env = process.env) {
     trustProxy: integer(env, 'TRUST_PROXY', 0, { max: 5 }),
     logLevel: choice(env, 'LOG_LEVEL', ['silent', 'error', 'warn', 'info'], 'info'),
 
-    /** invite: bare eiere (OWNER_PHONES), eksisterende brukere og inviterte numre får kode. open: alle. */
+    /** invite: bare eiere (OWNER_EMAILS), eksisterende brukere og inviterte adresser får kode. open: alle. */
     signupMode: choice(env, 'SIGNUP_MODE', ['invite', 'open'], 'invite'),
-    /** Rå verdier – normaliseres til E.164 av innloggingsmodulen. */
-    ownerPhones: list(env, 'OWNER_PHONES'),
-    allowedCountryCodes: countryCodes.length ? countryCodes : ['+47'],
+    /** Rå verdier – normaliseres av innloggingsmodulen. */
+    ownerEmails: list(env, 'OWNER_EMAILS'),
 
-    sms: {
-      provider: smsProvider,
-      /** Høyst så mange SMS i døgnet totalt – en nødbrems mot misbruk som koster penger. */
-      dailyCap: integer(env, 'SMS_DAILY_CAP', 200, { min: 1 }),
-      twilio: {
-        accountSid: env.TWILIO_ACCOUNT_SID ?? '',
-        authToken: env.TWILIO_AUTH_TOKEN ?? '',
-        apiKeySid: env.TWILIO_API_KEY_SID ?? '',
-        apiKeySecret: env.TWILIO_API_KEY_SECRET ?? '',
-        from: env.TWILIO_FROM ?? '',
-        messagingServiceSid: env.TWILIO_MESSAGING_SERVICE_SID ?? '',
+    mail: {
+      provider: mailProvider,
+      /** Avsender, f.eks. «Minnebok <minnebok@example.no>». Må være en adresse leverandøren lar oss sende fra. */
+      from: env.MAIL_FROM ?? '',
+      /** Høyst så mange e-poster i døgnet totalt – en nødbrems mot misbruk. */
+      dailyCap: integer(env, 'MAIL_DAILY_CAP', 500, { min: 1 }),
+      smtp: {
+        host: env.SMTP_HOST ?? '',
+        port: integer(env, 'SMTP_PORT', 587, { min: 1, max: 65535 }),
+        /** true = kryptert fra første byte (port 465). Ellers oppgraderes forbindelsen med STARTTLS. */
+        secure: choice(env, 'SMTP_SECURE', ['true', 'false'], 'false') === 'true',
+        user: env.SMTP_USER ?? '',
+        password: env.SMTP_PASSWORD ?? '',
       },
-      sveve: {
-        user: env.SVEVE_USER ?? '',
-        password: env.SVEVE_PASSWORD ?? '',
-        from: env.SVEVE_FROM ?? 'Minnebok',
+      resend: {
+        apiKey: env.RESEND_API_KEY ?? '',
       },
     },
 

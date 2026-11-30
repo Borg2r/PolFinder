@@ -26,7 +26,7 @@ server.keepAliveTimeout = 65 * 1000;
 
 server.listen(config.port, config.host, () => {
   log.info(`Minnebok kjører på ${config.origin} (lytter på ${config.host}:${config.port})`);
-  log.info(`Data: ${config.dataDir} – SMS: ${config.sms.provider} – påmelding: ${config.signupMode}`);
+  log.info(`Data: ${config.dataDir} – e-post: ${config.mail.provider} – påmelding: ${config.signupMode}`);
   if (config.dev) log.warn('Utviklingsmodus: engangskoden vises i nettleseren. Ikke bruk dette på nett.');
 });
 app.startMaintenance();

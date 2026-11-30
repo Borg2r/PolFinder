@@ -98,7 +98,7 @@ test('innlogging: kjeksen gir tilgang, utløper, og forlenges ved bruk', async (
   const app = await startApp();
   t.after(() => app.close());
   const { sessions } = app.services;
-  const kari = app.login('+4791234567', 'Kari');
+  const kari = app.login('kari@example.no', 'Kari');
   const request = (cookie) => ({ headers: cookie ? { cookie } : {} });
 
   assert.equal(sessions.authenticate(request(kari.cookie)).user.id, kari.user.id);

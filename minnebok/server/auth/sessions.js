@@ -3,7 +3,7 @@
 // ikke kan brukes til å logge inn som noen.
 //
 // Innloggingen varer lenge og forlenges ved bruk: appen skal kunne åpnes og et sitat
-// skrives ned på sekunder, uten ny SMS-kode hver gang.
+// skrives ned på sekunder, uten ny engangskode hver gang.
 
 import { createHash, randomBytes } from 'node:crypto';
 
@@ -63,14 +63,14 @@ export function createSessions({ db, config, clock }) {
 
   /**
    * Hvem sender denne forespørselen?
-   * @returns {{ user: {id, phone, name}, session: {tokenHash, expiresAt}, refreshCookie?: string } | null}
+   * @returns {{ user: {id, email, name}, session: {tokenHash, expiresAt}, refreshCookie?: string } | null}
    */
   function authenticate(req) {
     const token = readToken(req);
     if (!token) return null;
     const tokenHash = hashToken(token);
     const row = db.get(
-      `SELECT s.expires_at, s.last_seen_at, u.id, u.phone, u.name
+      `SELECT s.expires_at, s.last_seen_at, u.id, u.email, u.name
          FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.token_hash = ?`,
       tokenHash,
@@ -79,7 +79,7 @@ export function createSessions({ db, config, clock }) {
     if (!row || row.expires_at <= now) return null;
 
     const auth = {
-      user: { id: row.id, phone: row.phone, name: row.name },
+      user: { id: row.id, email: row.email, name: row.name },
       session: { tokenHash, expiresAt: row.expires_at },
     };
     if (now - row.last_seen_at >= RENEW_AFTER_MS) {

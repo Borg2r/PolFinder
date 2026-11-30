@@ -1,5 +1,5 @@
 // Felles hjelpere for API-testene. Hver test starter sin egen tjener på en ledig port,
-// med egen midlertidig datamappe, en klokke testen selv stiller, og en SMS-leverandør
+// med egen midlertidig datamappe, en klokke testen selv stiller, og en e-postleverandør
 // som bare samler opp meldingene.
 
 import { createServer } from 'node:http';
@@ -29,23 +29,23 @@ export async function startApp(env = {}) {
 
   let now = T0;
   const sent = [];
-  const sms = {
+  const mail = {
     name: 'test',
     /** Sett til en Error for å la neste sending feile. */
     failNext: null,
-    async send({ to, text }) {
-      if (sms.failNext) {
-        const error = sms.failNext;
-        sms.failNext = null;
+    async send({ to, subject, text, html }) {
+      if (mail.failNext) {
+        const error = mail.failNext;
+        mail.failNext = null;
         throw error;
       }
-      sent.push({ to, text });
+      sent.push({ to, subject, text, html });
       return { providerId: `test-${sent.length}` };
     },
   };
 
   const config = loadConfig({ DATA_DIR: dataDir, PUBLIC_URL: url, PORT: String(port), LOG_LEVEL: 'silent', ...env });
-  const app = createApp(config, { sms, clock: () => now });
+  const app = createApp(config, { mail, clock: () => now });
   server.on('request', app.handler);
   const { db, sessions } = app.services;
 
@@ -95,19 +95,19 @@ export async function startApp(env = {}) {
   }
 
   /**
-   * En innlogget bruker, uten å gå veien om SMS: brukeren og innloggingen legges rett
-   * i databasen. Kall flere ganger med ulike numre for flere brukere.
-   * @returns klient med `.user` ({ id, phone, name })
+   * En innlogget bruker, uten å gå veien om e-post: brukeren og innloggingen legges rett
+   * i databasen. Kall flere ganger med ulike adresser for flere brukere.
+   * @returns klient med `.user` ({ id, email, name })
    */
-  function login(phone = '+4791234567', name = 'Kari') {
-    let user = db.get('SELECT id, phone, name FROM users WHERE phone = ?', phone);
+  function login(email = 'kari@example.no', name = 'Kari') {
+    let user = db.get('SELECT id, email, name FROM users WHERE email = ?', email);
     if (!user) {
-      user = { id: newId(), phone, name };
-      db.run('INSERT INTO users (id, phone, name, created_at) VALUES (?, ?, ?, ?)', user.id, phone, name, now);
+      user = { id: newId(), email, name };
+      db.run('INSERT INTO users (id, email, name, created_at) VALUES (?, ?, ?, ?)', user.id, email, name, now);
     }
     const session = sessions.create(user.id, 'test');
     const self = client(session.cookie.split(';')[0]);
-    self.user = { id: user.id, phone: user.phone, name: user.name };
+    self.user = { id: user.id, email: user.email, name: user.name };
     return self;
   }
 
@@ -157,9 +157,9 @@ export async function startApp(env = {}) {
     app,
     db,
     services: app.services,
-    /** SMS-ene som er «sendt»: [{ to, text }] */
+    /** E-postene som er «sendt»: [{ to, subject, text, html }] */
     sent,
-    sms,
+    mail,
     clock: {
       now: () => now,
       /** Skru klokka fram. */

@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ConfigError, loadConfig } from '../server/config.js';
 import { checkOrigin, clientIp, securityHeaders } from '../server/http/security.js';
-import { maskPhone } from '../server/log.js';
+import { maskEmail } from '../server/log.js';
 import { HOUR, startApp } from './helpers.js';
 
 const config = { origin: 'https://minnebok.example.no', secure: true, trustProxy: 0 };
@@ -71,10 +71,11 @@ test('sikkerhetshoder: streng CSP på sider, enda strengere på API-svar, HSTS b
   assert.equal(securityHeaders({ ...config, secure: false }, false)['strict-transport-security'], undefined);
 });
 
-test('maskPhone viser nok til å kjenne igjen, ikke nok til å ringe', () => {
-  assert.equal(maskPhone('+4791234567'), '+47•••••567');
-  assert.equal(maskPhone('123'), '•••');
-  assert.equal(maskPhone(undefined), '•••');
+test('maskEmail viser nok til å kjenne igjen, ikke nok til å skrive til', () => {
+  assert.equal(maskEmail('kari.hansen@example.no'), 'ka•••@example.no');
+  assert.equal(maskEmail('k@example.no'), 'k•••@example.no');
+  assert.equal(maskEmail('tull'), '•••');
+  assert.equal(maskEmail(undefined), '•••');
 });
 
 const base = { DATA_DIR: ':memory:' };
@@ -87,18 +88,19 @@ test('oppsett: fornuftige standardverdier for utvikling', () => {
   assert.equal(dev.origin, 'http://localhost:8787');
   assert.equal(dev.secure, false);
   assert.equal(dev.signupMode, 'invite');
-  assert.deepEqual(dev.allowedCountryCodes, ['+47']);
-  assert.equal(dev.sms.provider, 'console');
+  assert.deepEqual(dev.ownerEmails, []);
+  assert.equal(dev.mail.provider, 'console');
+  assert.equal(dev.mail.smtp.port, 587);
   assert.equal(dev.trustProxy, 0);
   assert.ok(dev.secret.length >= 32);
   assert.equal(loadConfig({ ...base, MINNEBOK_DEV: '1' }).dev, true);
 });
 
 test('oppsett: produksjon nekter å starte usikkert', () => {
-  const prod = { NODE_ENV: 'production', PUBLIC_URL: 'https://minnebok.example.no', SMS_PROVIDER: 'twilio' };
+  const prod = { NODE_ENV: 'production', PUBLIC_URL: 'https://minnebok.example.no', MAIL_PROVIDER: 'smtp' };
   assert.equal(loadConfig({ ...base, ...prod }).secure, true);
-  refuses({ ...prod, SMS_PROVIDER: 'console' }, /console/);
-  refuses({ ...prod, SMS_PROVIDER: undefined }, /console/);
+  refuses({ ...prod, MAIL_PROVIDER: 'console' }, /console/);
+  refuses({ ...prod, MAIL_PROVIDER: undefined }, /console/);
   refuses({ ...prod, MINNEBOK_DEV: '1' }, /MINNEBOK_DEV/);
   refuses({ ...prod, PUBLIC_URL: 'http://minnebok.example.no' }, /https/);
 });
@@ -109,11 +111,12 @@ test('oppsett: skrivefeil gir forståelige meldinger', () => {
   refuses({ PUBLIC_URL: 'minnebok' }, /PUBLIC_URL/);
   refuses({ PUBLIC_URL: 'https://example.no/minnebok' }, /uten sti/);
   refuses({ SIGNUP_MODE: 'alle' }, /SIGNUP_MODE/);
-  refuses({ SMS_PROVIDER: 'telenor' }, /SMS_PROVIDER/);
-  refuses({ ALLOWED_COUNTRY_CODES: '47' }, /landskode/);
+  refuses({ MAIL_PROVIDER: 'due' }, /MAIL_PROVIDER/);
+  refuses({ SMTP_PORT: 'smtp' }, /SMTP_PORT/);
+  refuses({ SMTP_SECURE: 'ja' }, /SMTP_SECURE/);
   refuses({ SECRET: 'kort' }, /SECRET/);
   refuses({ TRUST_PROXY: 'ja' }, /TRUST_PROXY/);
-  assert.deepEqual(loadConfig({ ...base, ALLOWED_COUNTRY_CODES: '+47, +46' }).allowedCountryCodes, ['+47', '+46']);
+  assert.deepEqual(loadConfig({ ...base, OWNER_EMAILS: 'kari@example.no, ola@example.no' }).ownerEmails, ['kari@example.no', 'ola@example.no']);
 });
 
 test('misbruksteller: kvoten brukes opp og frigjøres når vinduet har passert', async (t) => {
@@ -121,17 +124,17 @@ test('misbruksteller: kvoten brukes opp og frigjøres når vinduet har passert',
   t.after(() => app.close());
   const { limiter } = app.services;
   const rule = { max: 3, windowMs: HOUR, message: 'For mange forsøk.' };
-  for (let i = 0; i < 3; i += 1) limiter.consume('sms', '+4791234567', rule);
+  for (let i = 0; i < 3; i += 1) limiter.consume('code_mail', 'kari@example.no', rule);
   assert.throws(
-    () => limiter.consume('sms', '+4791234567', rule),
+    () => limiter.consume('code_mail', 'kari@example.no', rule),
     (error) => error.status === 429 && error.extra.retryAfter > 3500 && error.headers['retry-after'] === String(error.extra.retryAfter),
   );
-  // Andre numre og andre typer hendelser har egne kvoter.
-  limiter.consume('sms', '+4798765432', rule);
-  limiter.consume('verify_fail', '+4791234567', rule);
+  // Andre adresser og andre typer hendelser har egne kvoter.
+  limiter.consume('code_mail', 'ola@example.no', rule);
+  limiter.consume('verify_fail', 'kari@example.no', rule);
   app.clock.advance(HOUR + 1000);
-  limiter.consume('sms', '+4791234567', rule);
-  assert.equal(limiter.count('sms', '+4791234567', HOUR), 1);
-  limiter.reset('sms', '+4791234567');
-  assert.equal(limiter.count('sms', '+4791234567', HOUR), 0);
+  limiter.consume('code_mail', 'kari@example.no', rule);
+  assert.equal(limiter.count('code_mail', 'kari@example.no', HOUR), 1);
+  limiter.reset('code_mail', 'kari@example.no');
+  assert.equal(limiter.count('code_mail', 'kari@example.no', HOUR), 0);
 });

@@ -1,4 +1,4 @@
-// Logg til terminalen. Aldri koder, kjekser eller hele telefonnumre her – se maskPhone.
+// Logg til terminalen. Aldri koder, kjekser eller hele e-postadresser her – se maskEmail.
 
 const LEVELS = { silent: 0, error: 1, warn: 2, info: 3 };
 
@@ -12,9 +12,10 @@ export function createLogger(config) {
   };
 }
 
-/** «+4791234567» → «+47•••••567»: nok til å kjenne igjen, for lite til å misbruke. */
-export function maskPhone(phone) {
-  const value = String(phone ?? '');
-  if (value.length < 7) return '•••';
-  return `${value.slice(0, 3)}${'•'.repeat(value.length - 6)}${value.slice(-3)}`;
+/** «kari.hansen@example.no» → «ka•••@example.no»: nok til å kjenne igjen, for lite til å misbruke. */
+export function maskEmail(email) {
+  const value = String(email ?? '');
+  const at = value.lastIndexOf('@');
+  if (at < 1) return '•••';
+  return `${value.slice(0, Math.min(2, at))}•••${value.slice(at)}`;
 }
