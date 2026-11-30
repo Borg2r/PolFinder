@@ -8,7 +8,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node --test",
+    "test": "node --test test/*.test.mjs",
     "test:e2e": "node e2e/smoke.cjs",
     "update-stores": "node scripts/update-stores.mjs",
     "start": "node scripts/serve.mjs"
