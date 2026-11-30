@@ -49,6 +49,14 @@ test('ukjent API-sti gir 404 som JSON, med sikkerhetshoder', async (t) => {
   assert.match(res.headers.get('content-security-policy'), /default-src 'none'/);
 });
 
+test('helsesjekken svarer uten innlogging', async (t) => {
+  const app = await startApp();
+  t.after(() => app.close());
+  const res = await app.anon.get('/api/health');
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { ok: true });
+});
+
 test('statiske filer: bare kjente filer under web/ og shared/, aldri utenfor', async (t) => {
   const app = await startApp();
   t.after(() => app.close());

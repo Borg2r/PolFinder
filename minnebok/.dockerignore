@@ -1,0 +1,6 @@
+data
+.env
+test
+e2e
+node_modules
+*.md

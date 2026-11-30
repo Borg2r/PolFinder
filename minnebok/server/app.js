@@ -50,6 +50,11 @@ export function createApp(config, overrides = {}) {
   services.onMaintenance(() => services.limiter.purge());
 
   const router = createRouter();
+  // For overvåking (Docker, lastbalanserer): svarer bare når databasen også svarer.
+  router.get('/api/health', { access: 'public' }, () => {
+    db.get('SELECT 1 AS ok');
+    return json({ ok: true });
+  });
   for (const register of [registerAuth, registerFamilies, registerChildren, registerEntries, registerMedia, registerBooks]) {
     register(router, services);
   }
