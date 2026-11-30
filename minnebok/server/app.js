@@ -92,13 +92,14 @@ export function createApp(config, overrides = {}) {
   // ---------- Forespørsler ----------
 
   async function respondApi(ctx) {
+    // Først av alt: en fremmed nettside skal ikke engang få vite hvilke ruter som finnes.
+    checkOrigin(ctx.req, config);
     const found = router.match(ctx.method === 'HEAD' ? 'GET' : ctx.method, ctx.path);
     if (!found) throw notFound();
     if (found.allowed) {
       throw new HttpError(405, 'method_not_allowed', 'Metoden støttes ikke her.', { headers: { allow: found.allowed.join(', ') } });
     }
     ctx.params = found.params;
-    checkOrigin(ctx.req, config);
     authorize(ctx, found.route);
     return found.route.handler(ctx);
   }
