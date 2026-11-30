@@ -12,10 +12,5 @@ export function createLogger(config) {
   };
 }
 
-/** «kari.hansen@example.no» → «ka•••@example.no»: nok til å kjenne igjen, for lite til å misbruke. */
-export function maskEmail(email) {
-  const value = String(email ?? '');
-  const at = value.lastIndexOf('@');
-  if (at < 1) return '•••';
-  return `${value.slice(0, Math.min(2, at))}•••${value.slice(at)}`;
-}
+// Maskeringen deles med API-et, som viser maskerte adresser til andre enn eiere.
+export { maskEmail } from '../shared/email.js';
