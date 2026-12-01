@@ -2,10 +2,55 @@
 <html lang="nb">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>Minnebok</title>
+  <meta name="description" content="Familiens minnebok: sitater, milepæler og bilder av ungene – som blir til en fotobok når året er omme.">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#faf6ee" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1b1815" media="(prefers-color-scheme: dark)">
+  <meta name="application-name" content="Minnebok">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Minnebok">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/icons/icon-192.png" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+
+  <link rel="preload" href="/fonts/figtree-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/fraunces-latin-full-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="modulepreload" href="/vendor/htm-preact.js">
+
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/shell.css">
+  <link rel="stylesheet" href="/css/login.css">
+  <link rel="stylesheet" href="/css/timeline.css">
+  <link rel="stylesheet" href="/css/capture.css">
+  <link rel="stylesheet" href="/css/children.css">
+  <link rel="stylesheet" href="/css/family.css">
+  <link rel="stylesheet" href="/css/books.css">
+  <link rel="stylesheet" href="/css/editor.css">
+  <link rel="stylesheet" href="/css/book.css">
+  <link rel="stylesheet" href="/css/print.css">
+  <link rel="stylesheet" href="/css/account.css">
+  <link rel="stylesheet" href="/css/styleguide.css">
+
+  <script type="module" src="/js/main.js"></script>
 </head>
 <body>
-  <main id="app"></main>
+  <div id="app">
+    <div class="boot">
+      <img class="boot-mark" src="/icons/icon.svg" alt="" width="56" height="56">
+      <p class="boot-name">Minnebok</p>
+      <noscript><p class="boot-text">Minnebok trenger JavaScript for å virke. Slå det på i nettleseren og last siden på nytt.</p></noscript>
+    </div>
+  </div>
 </body>
 </html>

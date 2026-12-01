@@ -1,0 +1,482 @@
+/* Skallet rundt skjermene. Mobil: topplinje, innhold og en bunnlinje med fire steder
+   og en opptaksknapp som stikker opp i midten. Fra 900 px: en fast meny til venstre.
+
+   Siden ruller som en vanlig nettside (ingen fast høyde med rullefelt inni): det
+   gir riktig oppførsel for adressefeltet på mobil, og utskrift av boka virker. */
+
+@media screen {
+  .app,
+  .shell,
+  .bare {
+    min-height: 100dvh;
+  }
+}
+
+.skip-link {
+  position: fixed;
+  left: var(--s-3);
+  top: var(--s-3);
+  z-index: 300;
+  padding: 10px 16px;
+  background: var(--inverse);
+  color: var(--on-inverse);
+  border-radius: var(--r-control);
+  font-size: var(--fs-15);
+  font-weight: 650;
+  translate: 0 -200%;
+}
+
+.skip-link:focus-visible {
+  translate: 0 0;
+}
+
+.shell-main {
+  min-width: 0;
+  /* Plass til bunnlinja og knappen som stikker opp. */
+  padding-bottom: calc(var(--bar-h) + 32px + env(safe-area-inset-bottom, 0px));
+}
+
+.shell-content:focus-visible {
+  outline: none;
+}
+
+.view-loading {
+  min-height: 50dvh;
+}
+
+/* ---------- Topplinja ---------- */
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  height: calc(var(--top-h) + env(safe-area-inset-top, 0px));
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: max(var(--gutter), env(safe-area-inset-left, 0px));
+  padding-right: max(calc(var(--gutter) - 4px), env(safe-area-inset-right, 0px));
+  background: var(--paper);
+}
+
+/* En hårstrek under linja først når siden er rullet – i ro er den bare papir. */
+@supports (animation-timeline: scroll()) {
+  .top {
+    animation: top-line linear both;
+    animation-timeline: scroll(root);
+    animation-range: 0 32px;
+  }
+
+  @keyframes top-line {
+    to {
+      box-shadow: 0 1px 0 var(--line);
+    }
+  }
+}
+
+.top-start,
+.top-end {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.top-brand,
+.rail-brand {
+  display: inline-flex;
+  border-radius: var(--r-control);
+  text-decoration: none;
+}
+
+.top-back {
+  margin-left: -10px;
+  color: var(--ink);
+}
+
+.top-me {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  text-decoration: none;
+}
+
+.top-me .avatar {
+  transition: box-shadow var(--t-micro) var(--ease);
+}
+
+.top-me:hover .avatar,
+.top-me.is-active .avatar {
+  box-shadow:
+    0 0 0 2px var(--paper),
+    0 0 0 4px var(--accent);
+}
+
+.offline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  padding: 8px var(--gutter);
+  background: var(--sunken);
+  border-block: 1px solid var(--line);
+  font-size: var(--fs-13);
+  font-weight: 550;
+  line-height: 1.35;
+  color: var(--ink);
+}
+
+.offline .icon {
+  color: var(--ink-2);
+}
+
+/* ---------- Bunnlinja (mobil) ---------- */
+
+.bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr 1fr 80px 1fr 1fr;
+  height: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px));
+  padding: 0 max(4px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(4px, env(safe-area-inset-left, 0px));
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
+/* Den som bare kan se, har ingen opptaksknapp – da deler de fire plassen. */
+.bar-plain {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.bar-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink-2);
+  text-decoration: none;
+}
+
+.bar-item:hover {
+  color: var(--ink);
+}
+
+/* Ikonet står i en liten pille som fylles når stedet er valgt. */
+.bar-item .icon {
+  box-sizing: content-box;
+  padding: 3px 16px;
+  border-radius: var(--r-full);
+  transition: background-color var(--t-micro) var(--ease);
+}
+
+.bar-item.is-active {
+  color: var(--accent);
+}
+
+.bar-item.is-active .icon {
+  background: var(--accent-soft);
+}
+
+.bar-item:focus-visible {
+  outline-offset: -4px;
+  border-radius: 12px;
+}
+
+.bar-capture {
+  display: grid;
+  justify-items: center;
+}
+
+/* Opptaksknappen: det viktigste på skjermen, alltid under tommelen. */
+.capture-btn {
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  margin-top: -20px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow:
+    0 0 0 5px var(--surface),
+    var(--shadow-float);
+  transition:
+    background-color var(--t-micro) var(--ease),
+    transform var(--t-micro) var(--ease);
+}
+
+.capture-btn:hover {
+  background: var(--accent-hover);
+}
+
+.capture-btn:active {
+  transform: scale(0.94);
+}
+
+.capture-btn:focus-visible {
+  outline-offset: 7px;
+}
+
+/* ---------- Valget som spretter opp fra opptaksknappen ---------- */
+
+.dial-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+}
+
+.dial-scrim {
+  position: absolute;
+  inset: 0;
+  background: var(--scrim);
+  animation: fade-in var(--t-sheet) var(--ease) both;
+}
+
+.dial {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  justify-items: center;
+  gap: 22px;
+  padding: 0 var(--s-4) env(safe-area-inset-bottom, 0px);
+  pointer-events: none;
+}
+
+.dial:focus-visible {
+  outline: none;
+}
+
+.dial > * {
+  pointer-events: auto;
+}
+
+.dial-items {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: var(--s-3);
+}
+
+.dial-item {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-2);
+  width: 100px;
+  padding: 14px 8px 12px;
+  background: var(--surface);
+  border-radius: 20px;
+  box-shadow: var(--shadow-float);
+  font-size: var(--fs-15);
+  font-weight: 650;
+  color: var(--ink);
+  animation: dial-in var(--t-sheet) var(--ease) both;
+}
+
+/* En svak bue: den midterste står litt høyere, og de kommer etter hverandre. */
+.dial-item:nth-child(2) {
+  margin-bottom: 14px;
+  animation-delay: 30ms;
+}
+
+.dial-item:nth-child(3) {
+  animation-delay: 60ms;
+}
+
+.dial-item:active {
+  transform: scale(0.96);
+}
+
+.dial-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* Ligger nøyaktig oppå opptaksknappen: plusset blir til et kryss. */
+.dial-close {
+  margin-top: 0;
+  margin-bottom: calc(var(--bar-h) - 40px);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-float);
+  animation: dial-turn var(--t-sheet) var(--ease) both;
+}
+
+.dial-close:hover {
+  background: var(--sunken);
+}
+
+@keyframes dial-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.9);
+  }
+}
+
+@keyframes dial-turn {
+  from {
+    rotate: -45deg;
+  }
+}
+
+/* ---------- Sidemenyen (større skjermer) ---------- */
+
+.rail {
+  display: none;
+}
+
+@media (min-width: 900px) {
+  .bar,
+  .dial-layer {
+    display: none;
+  }
+
+  .rail {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 30;
+    display: flex;
+    flex-direction: column;
+    width: var(--rail-w);
+    padding: 18px var(--s-4) var(--s-5);
+    border-right: 1px solid var(--line);
+    background: var(--paper);
+    overflow-y: auto;
+  }
+
+  .shell-main {
+    margin-left: var(--rail-w);
+    padding-bottom: 0;
+  }
+
+  /* Merket står i menyen her, ikke i topplinja. */
+  .top-brand {
+    display: none;
+  }
+
+  .rail-brand {
+    align-self: flex-start;
+    margin: 0 0 0 var(--s-2);
+    padding: 4px 0;
+  }
+
+  .rail-family {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 6px 0 0;
+    padding: 0 var(--s-2) 0 46px;
+    font-size: var(--fs-15);
+    line-height: 1.3;
+    color: var(--ink-2);
+    text-align: left;
+  }
+
+  .rail-family-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .rail-family-menu {
+    display: flex;
+  }
+
+  .rail-family-switch {
+    min-height: 32px;
+    max-width: 100%;
+    margin-top: 2px;
+    border-radius: var(--r-control);
+    font-weight: 550;
+  }
+
+  .rail-family-switch:hover {
+    color: var(--ink);
+  }
+
+  .rail-new {
+    display: block;
+    margin: var(--s-5) 0 var(--s-4);
+  }
+
+  .rail-new .menu-list {
+    left: 0;
+    right: 0;
+    max-width: none;
+  }
+
+  .rail-nav {
+    display: grid;
+    gap: 2px;
+  }
+
+  .rail-item {
+    display: flex;
+    align-items: center;
+    gap: var(--s-3);
+    min-height: 44px;
+    padding: 0 var(--s-3);
+    border-radius: 10px;
+    font-size: var(--fs-17);
+    font-weight: 550;
+    color: var(--ink);
+    text-decoration: none;
+    transition: background-color var(--t-micro) var(--ease);
+  }
+
+  .rail-item .icon {
+    color: var(--ink-2);
+  }
+
+  .rail-item:hover {
+    background: var(--sunken);
+    color: var(--ink);
+  }
+
+  /* Valgt sted: et lite ark som ligger oppå papiret. */
+  .rail-item.is-active {
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--line);
+    font-weight: 650;
+  }
+
+  .rail-item.is-active .icon {
+    color: var(--accent);
+  }
+}
+
+/* ---------- På papir ---------- */
+
+@media print {
+  .rail,
+  .bar,
+  .top,
+  .offline,
+  .skip-link,
+  .dial-layer {
+    display: none !important;
+  }
+
+  .shell-main {
+    margin: 0;
+    padding: 0;
+  }
+}

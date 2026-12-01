@@ -7,7 +7,7 @@
 
 import { iso } from '../db.js';
 import { conflict, empty, forbidden, json, notFound } from '../http/respond.js';
-import { ROLES } from '../http/router.js';
+import { roleAtLeast, ROLES } from '../http/router.js';
 import { maskEmail } from '../log.js';
 import { inviteMail } from '../mail/messages.js';
 import { normalizeEmail, parseEmail } from '../../shared/email.js';
@@ -26,6 +26,11 @@ const MAX_INVITES = 30;
 // familie som sender.
 const MAIL_PER_FAMILY = { max: 20, windowMs: DAY_MS };
 const MAIL_PER_RECIPIENT = { max: 3, windowMs: DAY_MS };
+
+// En opplasting som var underveis da familien ble slettet, kan legge igjen en fil etter at
+// mappa er fjernet. Den slettede familien står derfor på lista over uferdige slettinger
+// en stund til (lenger enn noen forespørsel får vare), og mappa fjernes én gang til.
+export const DELETED_FILES_GRACE_MS = 60 * 60 * 1000;
 
 /**
  * Får denne brukeren opprette en ny minnebok? Med åpen registrering: alle. Ellers bare
@@ -78,8 +83,25 @@ function sameName(a, b) {
   return a.toLowerCase() === b.toLowerCase();
 }
 
+/**
+ * Tilgangen ble kontrollert før innholdet i forespørselen var lest ferdig – og et bilde på
+ * dårlig mobilnett kan bruke minutter på å komme fram. I mellomtiden kan brukeren ha mistet
+ * rollen, være fjernet fra familien, eller familien kan være slettet. Ruter som leser
+ * innhold, leser derfor rollen på nytt i samme transaksjon som endringen.
+ * @param {'viewer'|'editor'|'owner'} needed
+ */
+export function confirmRole(db, ctx, needed) {
+  const row = db.get('SELECT role FROM memberships WHERE family_id = ? AND user_id = ?', ctx.family.id, ctx.user.id);
+  if (!row) throw notFound();
+  if (!roleAtLeast(row.role, needed)) {
+    throw forbidden(
+      needed === 'owner' ? 'Bare eiere av minneboka kan gjøre dette.' : 'Du har lesetilgang og kan ikke gjøre endringer.',
+    );
+  }
+}
+
 export default function register(router, services) {
-  const { db, config, log, limiter } = services;
+  const { db, config, clock, log, limiter } = services;
 
   const SELECT_MEMBER = `
     SELECT m.user_id, m.role, m.created_at, u.name, u.email
@@ -100,21 +122,29 @@ export default function register(router, services) {
     return db.get(`${SELECT_INVITE} WHERE i.family_id = ? AND i.id = ?`, familyId, inviteId);
   }
 
-  // Tilgangen ble kontrollert før innholdet i forespørselen var lest ferdig. I mellomtiden
-  // kan en annen eier ha tatt fra denne brukeren rollen, eller slettet familien. For det
-  // som gjelder medlemmer og sletting leses rollen derfor på nytt, i samme transaksjon
-  // som endringen.
-  function confirmOwner(ctx) {
-    const row = db.get('SELECT role FROM memberships WHERE family_id = ? AND user_id = ?', ctx.family.id, ctx.user.id);
-    if (!row) throw notFound();
-    if (row.role !== 'owner') throw forbidden('Bare eiere av minneboka kan gjøre dette.');
-  }
+  const confirmOwner = (ctx) => confirmRole(db, ctx, 'owner');
 
   // En minnebok uten eier kan ingen lenger styre eller slette. Kalles i samme
   // transaksjon som endringen, så to eiere ikke kan trekke seg i samme øyeblikk.
   function assertAnotherOwner(familyId, message) {
     const { n } = db.get("SELECT COUNT(*) AS n FROM memberships WHERE family_id = ? AND role = 'owner'", familyId);
     if (n <= 1) throw conflict(message, 'last_owner');
+  }
+
+  /**
+   * Fjerner bildefilene til en slettet familie. Kaster aldri: familien står i
+   * deleted_families til filene er borte, og ryddingen prøver igjen.
+   */
+  async function removeFiles(familyId) {
+    try {
+      await services.media.removeFamily(familyId);
+      return true;
+    } catch (error) {
+      log.error(
+        `Bildefilene til den slettede minneboka ${familyId} ble ikke fjernet (nytt forsøk ved neste rydding): ${error?.stack ?? error}`,
+      );
+      return false;
+    }
   }
 
   /**
@@ -218,18 +248,27 @@ export default function register(router, services) {
           'Skriv navnet på minneboka slik det står, for å bekrefte slettingen.',
         );
       }
+      // Noteres i samme transaksjon som radene forsvinner: stopper tjeneren før filene er
+      // fjernet, vet ryddingen fortsatt at de skal bort.
+      db.run('INSERT INTO deleted_families (id, deleted_at) VALUES (?, ?)', familyId, ctx.now());
       // Alt som tilhører familien følger med (ON DELETE CASCADE i skjemaet).
       db.run('DELETE FROM families WHERE id = ?', familyId);
     });
     log.info(`Minneboka ${familyId} ble slettet av bruker ${ctx.user.id}.`);
     // Radene er borte, så ingen når bildene lenger. Går fjerningen av filene galt, er
-    // slettingen likevel gjennomført for brukeren – men filene må ryddes for hånd.
-    try {
-      await services.media.removeFamily(familyId);
-    } catch (error) {
-      log.error(`Bildefilene til den slettede minneboka ${familyId} ble ikke fjernet: ${error?.stack ?? error}`);
-    }
+    // slettingen likevel gjennomført for brukeren, og ryddingen gjør resten.
+    await removeFiles(familyId);
     return empty();
+  });
+
+  // Fullfører slettinger der filene ikke lot seg fjerne med en gang, eller der tjeneren
+  // stoppet midt i. Bare familier som står på lista røres: bilder slettes aldri fordi
+  // noe «ser ut» til å mangle i databasen.
+  services.onMaintenance(async () => {
+    const settled = clock() - DELETED_FILES_GRACE_MS;
+    for (const { id, deleted_at: deletedAt } of db.all('SELECT id, deleted_at FROM deleted_families')) {
+      if ((await removeFiles(id)) && deletedAt < settled) db.run('DELETE FROM deleted_families WHERE id = ?', id);
+    }
   });
 
   // ---------- Medlemmer ----------

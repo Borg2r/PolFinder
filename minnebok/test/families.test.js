@@ -4,10 +4,12 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { request } from 'node:http';
-import { canCreateFamily } from '../server/routes/families.js';
+import { dirname } from 'node:path';
+import { canCreateFamily, DELETED_FILES_GRACE_MS } from '../server/routes/families.js';
 import { isUuid, newId } from '../shared/ids.js';
-import { DAY, HOUR, MINUTE, startApp, T0 } from './helpers.js';
+import { DAY, fakeJpeg, HOUR, MINUTE, startApp, T0 } from './helpers.js';
 
 const iso = (ms) => new Date(ms).toISOString();
 
@@ -102,18 +104,51 @@ function seedContent(app, family, owner) {
 const FAMILY_TABLES = ['memberships', 'invites', 'children', 'entries', 'media', 'books'];
 const contentOf = (app, family) => Object.fromEntries(FAMILY_TABLES.map((table) => [table, count(app, table, family)]));
 
+/** Kjører ryddingen og venter til også den delen som sletter filer, er ferdig. */
+async function runMaintenance(app) {
+  const { tasks } = app.services;
+  const original = [...tasks];
+  const pending = [];
+  tasks.splice(0, tasks.length, ...original.map((task) => () => {
+    const result = task();
+    pending.push(result);
+    return result;
+  }));
+  try {
+    app.app.runMaintenance();
+  } finally {
+    tasks.splice(0, tasks.length, ...original);
+  }
+  await Promise.all(pending);
+}
+
+/** Laster opp et bilde (alle tre størrelsene) og returnerer ID-en. */
+async function uploadMedia(client, base) {
+  const id = newId();
+  for (const variant of ['thumb', 'medium', 'full']) {
+    const res = await client.upload(`${base}/media/${id}/${variant}`, fakeJpeg());
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+  }
+  return id;
+}
+
+const mediaDirOf = (app, family, mid) => dirname(app.services.media.path(family.id, mid, 'thumb'));
+const familyDirOf = (app, family) => dirname(mediaDirOf(app, family, newId()));
+const pendingDeletions = (app) => app.db.all('SELECT id, deleted_at FROM deleted_families ORDER BY deleted_at, id');
+
 /**
  * Sender en forespørsel i to biter, og kjører `between` etter at tjeneren har kontrollert
- * tilgangen, men før den har fått resten av innholdet.
+ * tilgangen, men før den har fått resten av innholdet. `payload` er JSON, eller ferdige
+ * bytes sammen med innholdstypen deres.
  */
-function sendSlowly(app, client, method, path, payload, between) {
+function sendSlowly(app, client, method, path, payload, between, type = 'application/json') {
   const { sessions } = app.services;
   const original = sessions.authenticate;
-  const body = Buffer.from(JSON.stringify(payload));
+  const body = Buffer.isBuffer(payload) ? payload : Buffer.from(JSON.stringify(payload));
   return new Promise((resolve, reject) => {
     const req = request(
       app.url + path,
-      { method, headers: { cookie: client.cookie, 'content-type': 'application/json', 'content-length': body.length } },
+      { method, headers: { cookie: client.cookie, 'content-type': type, 'content-length': body.length } },
       (res) => {
         const chunks = [];
         res.on('data', (chunk) => chunks.push(chunk));
@@ -406,6 +441,85 @@ test('slette minneboka: at bildefilene ikke lar seg fjerne, logges – slettinge
   assert.equal(app.db.get('SELECT COUNT(*) AS n FROM families WHERE id = ?', family.id).n, 0);
   assert.equal(errors.length, 1);
   assert.ok(errors[0].includes(family.id) && errors[0].includes('disken svarer ikke'));
+});
+
+test('slette minneboka: bildefilene forsvinner fra disken – denne familiens, og bare den', async (t) => {
+  const { app, kari, ola, per, family, other, base, otherBase } = await household(t);
+  const emma = app.seedChild(family);
+  const inEntry = await uploadMedia(ola, base);
+  const loose = await uploadMedia(kari, base);
+  const avatar = await uploadMedia(kari, base);
+  await kari.put(`${base}/entries/${newId()}`, { type: 'photo', date: '2026-06-01', mediaIds: [inEntry] });
+  await kari.patch(`${base}/children/${emma.id}`, { avatarMediaId: avatar });
+  const theirs = await uploadMedia(per, otherBase);
+  assert.ok([inEntry, loose, avatar].every((mid) => existsSync(mediaDirOf(app, family, mid))));
+
+  assert.equal((await kari.del(base, { json: { confirmName: 'Familien Hansen' } })).status, 204);
+  assert.equal(existsSync(familyDirOf(app, family)), false);
+  assert.equal(count(app, 'media', family), 0);
+  // Ingen av bildene kan hentes lenger, av noen.
+  for (const client of [kari, ola, per]) refused(await client.get(`${base}/media/${inEntry}/full`), 404, 'not_found');
+  // Den andre familiens bilder er urørt.
+  assert.equal(existsSync(mediaDirOf(app, other, theirs)), true);
+  assert.equal((await per.get(`${otherBase}/media/${theirs}/full`)).status, 200);
+
+  // Familien står på lista over slettinger en stund til: en opplasting som var underveis,
+  // kan ha lagt igjen en fil etter at mappa ble fjernet. Den tas av ryddingen.
+  assert.deepEqual(pendingDeletions(app), [{ id: family.id, deleted_at: app.clock.now() }]);
+  await app.services.media.write(family.id, newId(), 'full', fakeJpeg());
+  assert.equal(existsSync(familyDirOf(app, family)), true);
+  app.clock.advance(DELETED_FILES_GRACE_MS);
+  await runMaintenance(app);
+  assert.equal(existsSync(familyDirOf(app, family)), false);
+  assert.equal(pendingDeletions(app).length, 1);
+  app.clock.advance(1);
+  await runMaintenance(app);
+  assert.deepEqual(pendingDeletions(app), []);
+  assert.equal(existsSync(mediaDirOf(app, other, theirs)), true);
+});
+
+test('slette minneboka: lar filene seg ikke fjerne, prøver ryddingen igjen til de er borte', async (t) => {
+  const { app, kari, per, family, other, base, otherBase } = await household(t);
+  const mid = await uploadMedia(kari, base);
+  const theirs = await uploadMedia(per, otherBase);
+  await per.put(`${otherBase}/entries/${newId()}`, { type: 'photo', date: '2026-06-01', mediaIds: [theirs] });
+  // En mappe ingen familie i databasen svarer til (f.eks. etter at en eldre sikkerhetskopi
+  // av databasen er lagt tilbake). Ryddingen skal aldri gjette at slikt kan slettes.
+  const unknownFamily = { id: newId() };
+  await app.services.media.write(unknownFamily.id, newId(), 'thumb', fakeJpeg());
+  const errors = captureLog(app, 'error');
+  const { removeFamily } = app.services.media;
+  app.services.media.removeFamily = async () => {
+    throw new Error('disken svarer ikke');
+  };
+
+  // For brukeren er slettingen gjennomført: radene er borte, og ingen når bildene.
+  assert.equal((await kari.del(base, { json: { confirmName: 'Familien Hansen' } })).status, 204);
+  assert.equal(count(app, 'media', family), 0);
+  refused(await kari.get(`${base}/media/${mid}/full`), 404, 'not_found');
+  assert.equal(existsSync(mediaDirOf(app, family, mid)), true);
+  assert.equal(errors.length, 1);
+  assert.deepEqual(pendingDeletions(app), [{ id: family.id, deleted_at: app.clock.now() }]);
+
+  // Så lenge filene ikke lar seg fjerne, blir familien stående på lista – uansett hvor lenge.
+  app.clock.advance(3 * DAY);
+  await runMaintenance(app);
+  assert.equal(errors.length, 2);
+  assert.ok(errors.every((line) => line.includes(family.id) && line.includes('disken svarer ikke')));
+  assert.equal(pendingDeletions(app).length, 1);
+  assert.equal(existsSync(mediaDirOf(app, family, mid)), true);
+
+  // Når disken svarer igjen, fullføres slettingen.
+  app.services.media.removeFamily = removeFamily;
+  await runMaintenance(app);
+  assert.equal(existsSync(familyDirOf(app, family)), false);
+  assert.deepEqual(pendingDeletions(app), []);
+  assert.equal(errors.length, 2);
+
+  // Bare den slettede familien ble rørt.
+  assert.equal(existsSync(mediaDirOf(app, other, theirs)), true);
+  assert.equal(existsSync(familyDirOf(app, unknownFamily)), true);
+  assert.equal((await per.get(`${otherBase}/media/${theirs}/thumb`)).status, 200);
 });
 
 // ---------- Medlemmer ----------
@@ -929,4 +1043,57 @@ test('en eier som mister rollen mens forespørselen er underveis, får ikke gjen
   const fine = await sendSlowly(app, kari, 'PATCH', `${base}/members/${ola.user.id}`, { role: 'owner' }, () => {});
   assert.equal(fine.status, 200);
   assert.equal(roleOf(app, family, ola), 'owner');
+});
+
+test('en bidragsyter som mister rollen mens forespørselen er underveis, får ikke lagret noe', async (t) => {
+  const { app, kari, ola, family, base } = await household(t);
+  const emma = app.seedChild(family, { name: 'Emma' });
+  const existing = newId();
+  assert.equal((await ola.put(`${base}/entries/${existing}`, { type: 'quote', date: '2026-06-01', text: 'Fra før' })).status, 201);
+  const mid = await uploadMedia(ola, base);
+  const before = {
+    entries: app.db.all('SELECT * FROM entries ORDER BY id'),
+    children: app.db.all('SELECT * FROM children ORDER BY id'),
+    media: app.db.all('SELECT * FROM media ORDER BY id'),
+  };
+  const setRole = (role) =>
+    app.db.run('UPDATE memberships SET role = ? WHERE family_id = ? AND user_id = ?', role, family.id, ola.user.id);
+  const image = fakeJpeg(480, 360, 5000);
+
+  const attempts = [
+    ['PUT', `${base}/entries/${newId()}`, { type: 'quote', date: '2026-06-01', text: 'Nytt' }],
+    ['PUT', `${base}/entries/${existing}`, { type: 'quote', date: '2026-06-01', text: 'Endret' }],
+    ['POST', `${base}/children`, { name: 'Noah' }],
+    ['PATCH', `${base}/children/${emma.id}`, { name: 'Endret', archived: true }],
+    ['PUT', `${base}/media/${newId()}/thumb`, image, 'image/jpeg'],
+    ['PUT', `${base}/media/${mid}/thumb`, image, 'image/jpeg'],
+  ];
+  for (const [method, path, payload, type] of attempts) {
+    // Gjort til leser underveis: avslag, som for enhver leser.
+    const demoted = await sendSlowly(app, ola, method, path, payload, () => setRole('viewer'), type);
+    assert.equal(demoted.status, 403, `${method} ${path}`);
+    assert.equal(demoted.body.error.code, 'forbidden');
+    setRole('editor');
+    // Fjernet fra familien underveis: da finnes den ikke.
+    const removed = await sendSlowly(app, ola, method, path, payload, () => {
+      app.db.run('DELETE FROM memberships WHERE family_id = ? AND user_id = ?', family.id, ola.user.id);
+    }, type);
+    assert.equal(removed.status, 404, `${method} ${path}`);
+    app.addMember(family, ola, 'editor');
+  }
+
+  assert.deepEqual(app.db.all('SELECT * FROM entries ORDER BY id'), before.entries);
+  assert.deepEqual(app.db.all('SELECT * FROM children ORDER BY id'), before.children);
+  assert.deepEqual(app.db.all('SELECT * FROM media ORDER BY id'), before.media);
+  assert.deepEqual((await kari.get(`${base}/media/${mid}/thumb`)).buffer, fakeJpeg());
+
+  // Uten at noe endres underveis, går de samme forespørslene gjennom.
+  for (const [method, path, payload, type] of attempts) {
+    const fine = await sendSlowly(app, ola, method, path, payload, () => {}, type);
+    assert.ok(fine.status === 200 || fine.status === 201, `${method} ${path}: ${JSON.stringify(fine.body)}`);
+  }
+  assert.equal(count(app, 'entries', family), 2);
+  assert.equal(count(app, 'children', family), 2);
+  assert.equal(count(app, 'media', family), 2);
+  assert.deepEqual((await kari.get(`${base}/media/${mid}/thumb`)).buffer, image);
 });

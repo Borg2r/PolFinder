@@ -1,0 +1,291 @@
+/* Grunnmuren: skriftfilene, nullstilling og typografien alle sider arver. */
+
+@font-face {
+  font-family: 'Figtree';
+  src: url('../fonts/figtree-latin-wght-normal.woff2') format('woff2');
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Figtree';
+  src: url('../fonts/figtree-latin-wght-italic.woff2') format('woff2');
+  font-weight: 300 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Fraunces';
+  src: url('../fonts/fraunces-latin-full-normal.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Fraunces';
+  src: url('../fonts/fraunces-latin-full-italic.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Caveat';
+  src: url('../fonts/caveat-latin-wght-normal.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  /* Lenker til et sted på siden skal ikke havne under topplinja. */
+  scroll-padding-top: calc(var(--top-h) + var(--s-4));
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--fs-17);
+  line-height: var(--lh-body);
+  font-feature-settings: 'kern', 'liga';
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  /* Ingen grå blink når noe trykkes på mobil – knappene viser det selv. */
+  -webkit-tap-highlight-color: transparent;
+  overflow-wrap: break-word;
+}
+
+/* Når et ark er åpent, skal siden bak ligge stille. */
+html.is-locked,
+html.is-locked body {
+  overflow: hidden;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+h1,
+h2,
+h3,
+h4,
+p,
+figure,
+blockquote,
+ul,
+ol,
+dl,
+dd {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-optical-sizing: auto;
+  font-weight: 600;
+  line-height: var(--lh-display);
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+
+h1 { font-size: var(--fs-30); }
+h2 { font-size: var(--fs-24); }
+h3 { font-size: var(--fs-20); }
+h4 { font-size: var(--fs-17); font-weight: 650; line-height: 1.3; }
+
+p {
+  text-wrap: pretty;
+}
+
+a {
+  color: var(--accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+}
+
+a:hover {
+  color: var(--accent-hover);
+}
+
+img,
+svg,
+canvas {
+  display: block;
+  max-width: 100%;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+}
+
+button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+button:disabled {
+  cursor: default;
+}
+
+/* Fokus vises bare for den som bruker tastatur, men da tydelig: en ring i tegl
+   med luft rundt, så den synes også på en teglfarget knapp. */
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+/* ---------- Skriftstiler til gjenbruk ---------- */
+
+.t-display {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-optical-sizing: auto;
+  font-weight: 600;
+  line-height: var(--lh-display);
+  letter-spacing: -0.012em;
+}
+
+.t-38 { font-size: var(--fs-38); }
+.t-30 { font-size: var(--fs-30); }
+.t-24 { font-size: var(--fs-24); }
+.t-20 { font-size: var(--fs-20); }
+.t-17 { font-size: var(--fs-17); }
+.t-15 { font-size: var(--fs-15); }
+.t-13 { font-size: var(--fs-13); }
+
+.t-muted { color: var(--ink-2); }
+
+/* Sitater: stor kursiv Fraunces. */
+.t-quote {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-optical-sizing: auto;
+  font-style: italic;
+  font-weight: 420;
+  line-height: 1.28;
+  letter-spacing: -0.005em;
+}
+
+/* Håndskrift: bare små innslag – en alder, et datostempel. Aldri brødtekst eller knapper. */
+.t-hand {
+  font-family: var(--font-hand);
+  font-weight: 600;
+  font-size: 1.25em;
+  line-height: 1;
+  letter-spacing: 0.01em;
+}
+
+/* Små overskrifter over grupper: kapitéler i Figtree. */
+.t-caps {
+  font-size: var(--fs-13);
+  font-weight: 650;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+/* Tall som skal stå i kolonner eller telle opp uten å hoppe. */
+.t-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Synlig bare for skjermlesere. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------- Før appen har startet ---------- */
+
+.boot {
+  min-height: 100dvh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--s-3);
+  padding: var(--s-5);
+  text-align: center;
+  color: var(--ink-2);
+}
+
+.boot-mark {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+}
+
+.boot-name {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-24);
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  color: var(--ink);
+}
+
+.boot-text {
+  max-width: 28ch;
+  font-size: var(--fs-15);
+}
+
+/* ---------- Mindre bevegelse for den som ber om det ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -10,6 +10,7 @@ import { isUuid } from '../../shared/ids.js';
 import * as v from '../../shared/validate.js';
 import { file, HttpError, json, notFound } from '../http/respond.js';
 import { inspectJpeg } from '../jpeg.js';
+import { confirmRole } from './families.js';
 
 const KB = 1024;
 const MB = 1024 * KB;
@@ -82,6 +83,8 @@ export default function register(router, services) {
   function reserve(ctx, mid, variant, size) {
     const fid = ctx.family.id;
     db.tx(() => {
+      // Et stort bilde kan ha vært minutter underveis. Rollen leses på nytt før noe lagres.
+      confirmRole(db, ctx, 'editor');
       refuseForeign(fid, mid);
       const row = db.get('SELECT thumb_bytes, medium_bytes, full_bytes FROM media WHERE id = ? AND family_id = ?', mid, fid);
       const usage = db.get(

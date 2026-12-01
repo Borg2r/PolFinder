@@ -9,6 +9,9 @@ import { conflict, empty, json, notFound } from '../http/respond.js';
 import { addDays } from '../../shared/dates.js';
 import { isUuid, newId } from '../../shared/ids.js';
 import * as v from '../../shared/validate.js';
+// Familiemodulen henter barnelista herfra, og denne henter rollekontrollen derfra. Begge
+// brukes først når en forespørsel behandles, så rekkefølgen modulene lastes i er likegyldig.
+import { confirmRole } from './families.js';
 
 /** Nøklene i barnepaletten. Selve fargene bor i stilarkene. */
 export const CHILD_COLORS = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8'];
@@ -68,10 +71,11 @@ function colorOf(value) {
   return v.oneOf(value, 'color', CHILD_COLORS, { label: 'Fargen' });
 }
 
-// Første farge ingen av barna bruker. Arkiverte barn holder ikke på fargen sin. Er alle
-// åtte i bruk, begynner vi forfra.
+// Første farge ingen av barna bruker. Arkiverte barn teller med: de vises fortsatt på
+// minnene sine, og to barn med samme farge der er til å ta feil av. Er alle åtte i bruk,
+// begynner vi forfra.
 function freeColor(db, familyId) {
-  const used = db.all('SELECT DISTINCT color FROM children WHERE family_id = ? AND archived_at IS NULL', familyId);
+  const used = db.all('SELECT DISTINCT color FROM children WHERE family_id = ?', familyId);
   const taken = new Set(used.map((row) => row.color));
   return CHILD_COLORS.find((color) => !taken.has(color)) ?? CHILD_COLORS[0];
 }
@@ -131,6 +135,7 @@ export default function register(router, services) {
     // Telling, fargevalg og innsetting i én transaksjon: to barn som legges inn samtidig
     // skal verken sprenge grensa eller få samme farge.
     db.tx(() => {
+      confirmRole(db, ctx, 'editor');
       const { n, last } = db.get('SELECT COUNT(*) AS n, MAX(sort) AS last FROM children WHERE family_id = ?', familyId);
       if (n >= MAX_CHILDREN) {
         throw conflict(`Det er ikke plass til flere enn ${MAX_CHILDREN} barn i en minnebok.`, 'limit_reached');
@@ -159,6 +164,7 @@ export default function register(router, services) {
     const { cid } = ctx.params;
 
     const row = db.tx(() => {
+      confirmRole(db, ctx, 'editor');
       const current = findChild(db, familyId, cid);
       if (!PATCHABLE.some((key) => body[key] !== undefined)) return current;
       const next = withChanges(db, familyId, current, body, now);

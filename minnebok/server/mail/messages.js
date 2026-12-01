@@ -1,27 +1,132 @@
-// Tekstene i e-postene vi sender. Plassholder – endelige tekster fylles inn sammen med
-// e-postleverandørene. Hver funksjon returnerer { subject, text, html }.
+// Tekstene i e-postene vi sender. Hver funksjon returnerer { subject, text, html }.
+//
+// E-postene er små og selvstendige: ingen bilder, ingen skrifter eller annet som hentes
+// utenfra (det ville røpet til avsenderen at e-posten ble åpnet), og ingen farget
+// bakgrunn. Teksten bruker e-postprogrammets egne farger, så den er like lesbar i mørk
+// modus som i lys. De få fargene som settes, er mellomtoner som synes på begge.
+
+const NAME_MAX = 60;
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 
-/** E-posten med engangskoden. */
-export function loginCodeMail({ code, origin, minutes = 10 }) {
-  const text = `Koden din er ${code}\n\nSkriv den inn i Minneboka for å logge inn. Koden varer i ${minutes} minutter.\n\nVar det ikke du som ba om den? Da kan du se bort fra denne e-posten.\n\n${origin}`;
-  return {
-    subject: `${code} er koden din til Minneboka`,
-    text,
-    html: `<p>Koden din er <strong>${escapeHtml(code)}</strong></p><p>Skriv den inn i Minneboka for å logge inn. Koden varer i ${minutes} minutter.</p><p>Var det ikke du som ba om den? Da kan du se bort fra denne e-posten.</p>`,
-  };
+/**
+ * Navn på personer og minnebøker skrives av brukerne selv, og invitasjonen går til en
+ * som ikke har bedt om e-post fra oss. Uten vask kunne et «navn» vært en hel
+ * svindelmelding med lenke, sendt fra vår adresse. Derfor:
+ *   - kontrolltegn og usynlige tegn fjernes (ingen linjeskift, ingen snudd skriveretning)
+ *   - tegnene som gjør tekst til en lenke eller adresse (/ \ : @) fjernes, og et punktum
+ *     midt i et ord får luft etter seg, så e-postprogrammet ikke lager lenker av navnet
+ *   - lengden begrenses
+ * Vanlige navn («Familien Hansen-Olsen», «Kari & Ola») går uendret gjennom.
+ */
+export function mailSafeName(value, fallback = '') {
+  const cleaned = String(value ?? '')
+    .normalize('NFC')
+    .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')
+    .replace(/[\p{Cf}\p{Co}\p{Cs}]/gu, '')
+    .replace(/[/\\:@<>]/g, ' ')
+    .replace(/\.(?=\p{L})/gu, '. ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+  // Telles i hele tegn, så et tegn aldri deles i to.
+  return [...cleaned].slice(0, NAME_MAX).join('').trim() || fallback;
 }
 
-/** E-posten til en som er lagt til i en familie. Lenka har ingen hemmelighet: den åpner bare appen. */
+const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+const P = 'margin:0 0 16px';
+const MUTED = 'margin:0 0 16px;font-size:14px;color:#757575';
+
+/** Rammen rundt innholdet. `title` og `body` må være ferdig HTML. */
+function page(title, body) {
+  return `<!doctype html>
+<html lang="nb">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="supported-color-schemes" content="light dark">
+<title>${title}</title>
+<style>
+:root { color-scheme: light dark; }
+@media (prefers-color-scheme: dark) {
+  .muted { color: #a8a8a8 !important; }
+  .box { border-color: #8a8a8a !important; }
+}
+</style>
+</head>
+<body style="margin:0;padding:24px 16px;font-family:${FONT};font-size:16px;line-height:1.5">
+<div style="max-width:440px;margin:0 auto">
+${body}
+<p class="muted" style="${MUTED}">Hilsen Minneboka</p>
+</div>
+</body>
+</html>
+`;
+}
+
+/**
+ * E-posten med engangskoden. Koden står først i emnet, så den kan leses rett fra
+ * varselet på telefonen uten å åpne e-posten.
+ */
+export function loginCodeMail({ code, origin, minutes = 10 }) {
+  const subject = `${code} er koden din til Minneboka`;
+  const text = `Koden din til Minneboka er:
+
+    ${code}
+
+Skriv den inn i appen for å logge inn. Koden varer i ${minutes} minutter og kan bare brukes én gang.
+
+Var det ikke du som ba om koden? Da kan du se bort fra denne e-posten. Ingen kommer inn uten koden, så ikke gi den til andre.
+
+Hilsen Minneboka
+${origin}
+`;
+  const codeBox =
+    'margin:0 0 16px;padding:14px 8px 14px 14px;border:2px solid #9a9a9a;border-radius:12px;text-align:center;' +
+    "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Courier New',monospace;font-size:32px;font-weight:700;letter-spacing:6px";
+  const html = page(
+    escapeHtml(subject),
+    `<p style="${P}">Koden din til Minneboka er:</p>
+<p class="box" style="${codeBox}">${escapeHtml(code)}</p>
+<p style="${P}">Skriv den inn i appen for å logge inn. Koden varer i ${escapeHtml(minutes)} minutter og kan bare brukes én gang.</p>
+<p class="muted" style="${MUTED}">Var det ikke du som ba om koden? Da kan du se bort fra denne e-posten. Ingen kommer inn uten koden, så ikke gi den til andre.</p>`,
+  );
+  return { subject, text, html };
+}
+
+/**
+ * E-posten til en som er lagt til i en minnebok. Lenka har ingen hemmelighet: den åpner
+ * bare appen. Det er engangskoden ved innlogging som viser at adressen er mottakerens.
+ */
 export function inviteMail({ inviterName, familyName, origin }) {
-  const who = inviterName || 'Noen i familien';
-  const text = `${who} har lagt deg til i minneboka «${familyName}».\n\nLogg inn med denne e-postadressen:\n${origin}\n\nKjenner du ikke til dette? Da kan du se bort fra denne e-posten.`;
-  return {
-    subject: `Du er lagt til i minneboka «${familyName}»`,
-    text,
-    html: `<p>${escapeHtml(who)} har lagt deg til i minneboka «${escapeHtml(familyName)}».</p><p>Logg inn med denne e-postadressen: <a href="${escapeHtml(origin)}">${escapeHtml(origin)}</a></p><p>Kjenner du ikke til dette? Da kan du se bort fra denne e-posten.</p>`,
-  };
+  const who = mailSafeName(inviterName, 'Noen i familien');
+  const family = mailSafeName(familyName, 'uten navn');
+  const subject = `${who} har lagt deg til i minneboka «${family}»`;
+  const text = `Hei!
+
+${who} har lagt deg til i minneboka «${family}» – et sted der familien samler sitater, milepæler og bilder av ungene.
+
+Slik kommer du inn:
+
+  1. Åpne ${origin}
+  2. Logg inn med e-postadressen denne e-posten kom til. Du får en engangskode på e-post og trenger ikke noe passord.
+
+Vet du ikke hva dette gjelder? Da kan du se bort fra denne e-posten. Ingenting skjer før du selv logger inn.
+
+Hilsen Minneboka
+`;
+  const button =
+    'display:inline-block;padding:12px 22px;border:2px solid #9a9a9a;border-radius:999px;font-weight:600;text-decoration:none';
+  const html = page(
+    escapeHtml(subject),
+    `<p style="${P}">Hei!</p>
+<p style="${P}"><strong>${escapeHtml(who)}</strong> har lagt deg til i minneboka <strong>«${escapeHtml(family)}»</strong> – et sted der familien samler sitater, milepæler og bilder av ungene.</p>
+<p style="margin:0 0 20px"><a class="box" href="${escapeHtml(origin)}" style="${button}">Åpne Minneboka</a></p>
+<p style="${P}">Logg inn med e-postadressen denne e-posten kom til. Du får en engangskode på e-post og trenger ikke noe passord.</p>
+<p class="muted" style="${MUTED}">Virker ikke knappen? Åpne ${escapeHtml(origin)} i nettleseren.</p>
+<p class="muted" style="${MUTED}">Vet du ikke hva dette gjelder? Da kan du se bort fra denne e-posten. Ingenting skjer før du selv logger inn.</p>`,
+  );
+  return { subject, text, html };
 }

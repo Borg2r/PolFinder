@@ -1,0 +1,183 @@
+/* Byggeklossene i utseendet: farger, skrift, avstander og bevegelse.
+   Alt annet i appen henter verdiene sine herfra – ingen farger skrives rett inn i
+   komponentene. Da holder lys og mørk drakt følge av seg selv.
+
+   Fargene er regnet etter WCAG (kontrast mot bakgrunnen de brukes på):
+     lys:  blekk 14,2 · dempet blekk 5,8 · tegl 5,0 · hvit på tegl 5,4 · gull (tegning) 3,3
+     mørk: blekk 14,7 · dempet blekk 7,6 · tegl 7,0 · mørk på tegl 7,0 · gull 9,2
+   Tekst skal ha minst 4,5, tegninger og kanter på skjemafelt minst 3. */
+
+:root {
+  /* Papir: varmt og lyst, med et lysere ark oppå og en fordypning for skjemafelt. */
+  --paper: #faf6ee;
+  --surface: #fffdf8;
+  --sunken: #f1eadd;
+  --ink: #2a2420;
+  --ink-2: #6a5f56;
+  --line: #e3d9c9;
+  /* Kanten rundt felt og brytere må kunne ses (3:1), hårstreker trenger det ikke. */
+  --line-strong: #8e8170;
+
+  /* Tegl: den ene fargen som betyr «trykk her». */
+  --accent: #b4472d;
+  --accent-hover: #9e3b24;
+  --accent-soft: #faebe2;
+  --on-accent: #ffffff;
+
+  /* Gull: favorittstjernen og milepælseglet. --gold-ink er for gull tekst. */
+  --gold: #b67d10;
+  --gold-ink: #8a5c00;
+  --gold-soft: #f6e8c8;
+  --on-gold: #ffffff;
+
+  --ok: #2f6b55;
+  --ok-soft: #e1eee6;
+  --warn: #8a5e00;
+  --warn-soft: #f6e8c8;
+  --danger: #b3261e;
+  --danger-hover: #981d16;
+  --danger-soft: #f9e1dd;
+  --on-danger: #ffffff;
+
+  --focus: #b4472d;
+  --scrim: rgb(42 36 32 / 0.42);
+  /* Omvendt flate til korte beskjeder nederst (toast): blekk som bakgrunn. */
+  --inverse: #2a2420;
+  --on-inverse: #faf6ee;
+  --inverse-accent: #f2a88f;
+  /* Papirkopier av bilder er lyse også om kvelden, og blekket på dem like mørkt. */
+  --print-paper: #fffefb;
+  --print-ink: #5a5048;
+  --photo-empty: #ebe3d4;
+
+  /* Merket (bokhjertet). Like i lys og mørk drakt, og de samme som i icons/icon.svg. */
+  --brand: #b4472d;
+  --brand-cover: #6e2817;
+  --brand-page: #fff8ec;
+  --brand-gold: #e9b955;
+
+  /* Én skygge for det som svever (ark, opptaksknappen), og en knapt synlig for bilder. */
+  --shadow-float: 0 1px 2px rgb(74 52 30 / 0.08), 0 14px 36px -10px rgb(74 52 30 / 0.28);
+  --shadow-print: 0 1px 2px rgb(74 52 30 / 0.16), 0 3px 8px -4px rgb(74 52 30 / 0.2);
+
+  /* Barnas farger. De samme i lys og mørk drakt, og de samme som trykkes i boka. */
+  --child-c1: #d2603f; /* korall */
+  --child-c2: #3b7a68; /* furu */
+  --child-c3: #c99422; /* sennep – trenger mørk tekst */
+  --child-c4: #4f71b5; /* blå */
+  --child-c5: #9a5aa3; /* plomme */
+  --child-c6: #3f979b; /* sjø */
+  --child-c7: #c4688f; /* rose */
+  --child-c8: #72853f; /* mose */
+  --child-on: #ffffff;
+  --child-on-dark: #2a2420;
+
+  /* Skrift. Fraunces til det som skal ha karakter, Figtree til alt som skal brukes,
+     Caveat bare som et lite håndskrevet innslag. */
+  --font-display: 'Fraunces', 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+  --font-ui: 'Figtree', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-hand: 'Caveat', 'Segoe Print', 'Bradley Hand', cursive;
+  --display-settings: 'SOFT' 60, 'WONK' 0;
+
+  /* 13 / 15 / 17 / 20 / 24 / 30 / 38 px – i rem, så brukerens egen skriftstørrelse følges. */
+  --fs-13: 0.8125rem;
+  --fs-15: 0.9375rem;
+  --fs-17: 1.0625rem;
+  --fs-20: 1.25rem;
+  --fs-24: 1.5rem;
+  --fs-30: 1.875rem;
+  --fs-38: 2.375rem;
+  --lh-body: 1.45;
+  --lh-display: 1.15;
+
+  /* Avstander: 4 / 8 / 12 / 16 / 24 / 32 / 48. */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+
+  --r-print: 2px;
+  --r-control: 8px;
+  --r-card: 14px;
+  --r-sheet: 22px;
+  --r-full: 999px;
+
+  --t-micro: 140ms;
+  --t-sheet: 240ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Mål på skallet. */
+  --top-h: 56px;
+  --bar-h: 62px;
+  --rail-w: 264px;
+  --content-w: 720px;
+  --gutter: 16px;
+  /* Settes av lib/viewport.js når skjermtastaturet dekker bunnen (iOS). */
+  --keyboard: 0px;
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1b1815;
+    --surface: #25211d;
+    --sunken: #16130f;
+    --ink: #f1e9dd;
+    --ink-2: #b4a89a;
+    --line: #3a332c;
+    --line-strong: #7a6e61;
+
+    --accent: #e98a6e;
+    --accent-hover: #f09c82;
+    --accent-soft: #3d2820;
+    --on-accent: #1b1815;
+
+    --gold: #e3b45a;
+    --gold-ink: #e3b45a;
+    --gold-soft: #3a2e17;
+    --on-gold: #1b1815;
+
+    --ok: #7fc8a9;
+    --ok-soft: #1e2e27;
+    --warn: #e3b45a;
+    --warn-soft: #3a2e17;
+    --danger: #f2877e;
+    --danger-hover: #f59a92;
+    --danger-soft: #3e2320;
+    --on-danger: #1b1815;
+
+    --focus: #e98a6e;
+    --scrim: rgb(0 0 0 / 0.62);
+    --inverse: #f1e9dd;
+    --on-inverse: #1b1815;
+    --inverse-accent: #9e3b24;
+    --print-paper: #ece5d8;
+    --print-ink: #4a413a;
+    --photo-empty: #2e2924;
+
+    --shadow-float: 0 1px 2px rgb(0 0 0 / 0.4), 0 16px 40px -10px rgb(0 0 0 / 0.7);
+    --shadow-print: 0 1px 2px rgb(0 0 0 / 0.5), 0 3px 8px -4px rgb(0 0 0 / 0.5);
+
+    color-scheme: dark;
+  }
+}
+
+@media (min-width: 900px) {
+  :root {
+    --gutter: 32px;
+  }
+}
+
+/* Et barns farge settes ett sted og arves av det som tegner prikken, ringen eller seglet. */
+[data-child-color='c1'] { --child: var(--child-c1); }
+[data-child-color='c2'] { --child: var(--child-c2); }
+[data-child-color='c3'] { --child: var(--child-c3); --child-on: var(--child-on-dark); }
+[data-child-color='c4'] { --child: var(--child-c4); }
+[data-child-color='c5'] { --child: var(--child-c5); }
+[data-child-color='c6'] { --child: var(--child-c6); }
+[data-child-color='c7'] { --child: var(--child-c7); }
+[data-child-color='c8'] { --child: var(--child-c8); }

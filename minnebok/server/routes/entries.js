@@ -9,7 +9,8 @@ import { addDays, isIsoDate } from '../../shared/dates.js';
 import { isUuid } from '../../shared/ids.js';
 import * as v from '../../shared/validate.js';
 import { iso } from '../db.js';
-import { empty, json, notFound } from '../http/respond.js';
+import { conflict, empty, json, notFound } from '../http/respond.js';
+import { confirmRole } from './families.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Så lenge kan en sletting angres. Etterpå forsvinner minnet for godt.
@@ -25,6 +26,9 @@ const TEXT_RULES = {
 const NOTE_RULES = { max: 2000, multiline: true, label: 'Notatet' };
 const MAX_CHILDREN = 20;
 const MAX_MEDIA = 30;
+// Ti minner om dagen i tjue år er rundt 70 000. Grensa er der for at ingen med tilgang
+// skal kunne fylle disken med tekst, og for at tellingene alltid har en øvre ramme.
+export const MAX_ENTRIES_PER_FAMILY = 100_000;
 const DEFAULT_LIMIT = 60;
 const MAX_LIMIT = 2000;
 const MAX_CURSOR_LENGTH = 300;
@@ -158,12 +162,12 @@ export default function register(router, services) {
   // minnet. Den signeres og bindes til familien, så den ikke kan skrives om eller brukes
   // et annet sted. For nettleseren er den bare en tekst å sende tilbake.
   function signCursor(fid, payload) {
-    return createHmac('sha256', config.secret).update(`cursor\n${fid}\n${payload}`).digest();
+    return createHmac('sha256', config.secret).update(`cursor\n${fid}\n${payload}`).digest('base64url');
   }
 
   function encodeCursor(fid, row) {
     const payload = Buffer.from(JSON.stringify([row.date, row.created_at, row.id])).toString('base64url');
-    return `${payload}.${signCursor(fid, payload).toString('base64url')}`;
+    return `${payload}.${signCursor(fid, payload)}`;
   }
 
   function decodeCursor(fid, value) {
@@ -171,8 +175,10 @@ export default function register(router, services) {
     if (value.length > MAX_CURSOR_LENGTH) throw bad();
     const [payload, signature, ...rest] = value.split('.');
     if (!payload || !signature || rest.length > 0) throw bad();
-    const given = Buffer.from(signature, 'base64url');
-    const expected = signCursor(fid, payload);
+    // Signaturen sammenlignes som tekst, tegn for tegn: en markør har bare én gyldig
+    // skrivemåte. (Dekodet ville flere tekster gitt de samme bytene.)
+    const given = Buffer.from(signature);
+    const expected = Buffer.from(signCursor(fid, payload));
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) throw bad();
     let parts;
     try {
@@ -305,17 +311,25 @@ export default function register(router, services) {
   }
 
   function setMedia(fid, eid, mediaIds) {
+    const ids = idList(mediaIds);
     // Bilder som er tatt ut av minnet, blir stående uten tilhørighet og ryddes bort senere.
     db.run(
       `UPDATE media SET entry_id = NULL, position = 0
         WHERE +family_id = ? AND entry_id = ? AND id NOT IN (SELECT value FROM json_each(?))`,
       fid,
       eid,
-      idList(mediaIds),
+      ids,
     );
-    mediaIds.forEach((mid, position) => {
-      db.run('UPDATE media SET entry_id = ?, position = ? WHERE family_id = ? AND id = ?', eid, position, fid, mid);
-    });
+    // Plassen i minnet er plassen i lista (json_each gir den som «key»).
+    db.run(
+      `UPDATE media
+          SET entry_id = ?, position = (SELECT wanted.key FROM json_each(?) AS wanted WHERE wanted.value = media.id)
+        WHERE +family_id = ? AND id IN (SELECT value FROM json_each(?))`,
+      eid,
+      ids,
+      fid,
+      ids,
+    );
   }
 
   /**
@@ -325,6 +339,7 @@ export default function register(router, services) {
   function save(ctx, eid, input) {
     const fid = ctx.family.id;
     return db.tx(() => {
+      confirmRole(db, ctx, 'editor');
       // ID-en kan være i bruk hos en annen familie. Da finnes den ikke for oss, og
       // minnet deres røres ikke.
       if (db.get('SELECT 1 AS taken FROM entries WHERE id = ? AND family_id <> ?', eid, fid)) throw notFound();
@@ -339,6 +354,11 @@ export default function register(router, services) {
       const now = ctx.now();
       const favorite = input.favorite ? 1 : 0;
       if (!current) {
+        // Også minner som ligger slettet og venter, teller med til de er borte for godt.
+        const { n } = db.get('SELECT COUNT(*) AS n FROM entries WHERE family_id = ?', fid);
+        if (n >= MAX_ENTRIES_PER_FAMILY) {
+          throw conflict('Det er ikke plass til flere minner i denne minneboka.', 'limit_reached');
+        }
         db.run(
           `INSERT INTO entries (id, family_id, type, date, text, note, favorite, created_by, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

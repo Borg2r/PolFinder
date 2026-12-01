@@ -56,6 +56,14 @@ export const MIGRATIONS = [
     created_at INTEGER NOT NULL
   ) STRICT;
 
+  -- Slettede familier der bildefilene ennå ikke er bekreftet borte fra disken. Radene
+  -- forsvinner med familien i samme transaksjon; filene fjernes etterpå, og denne lista
+  -- er det som gjør at det blir fullført også etter en feil eller en omstart.
+  CREATE TABLE deleted_families (
+    id         TEXT PRIMARY KEY,
+    deleted_at INTEGER NOT NULL
+  ) STRICT;
+
   CREATE TABLE memberships (
     family_id  TEXT NOT NULL REFERENCES families(id) ON DELETE CASCADE,
     user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

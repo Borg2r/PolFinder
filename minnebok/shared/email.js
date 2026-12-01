@@ -14,6 +14,10 @@ const LABEL_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 
 function toAsciiDomain(domain) {
   if (/^[\x00-\x7f]*$/.test(domain)) return domain;
+  // URL-tolkeren under leser en hel nettadresse, ikke bare et domenenavn. Uten denne
+  // kontrollen ble «kari@evil.example/blåbær.no» godtatt som kari@evil.example, og port,
+  // sti og spørring etter domenet ble stille fjernet.
+  if (!/^[\p{L}\p{M}\p{N}.-]+$/u.test(domain)) return null;
   // Domener med æøå («blåbær.no») gjøres om til formen e-posttjenere bruker (xn--…).
   try {
     return new URL(`http://${domain}`).hostname;
@@ -61,6 +65,8 @@ export function isEmail(input) {
 export function maskEmail(email) {
   const value = String(email ?? '');
   const at = value.lastIndexOf('@');
-  if (at < 1) return '•••';
+  // Brukes i loggen, også på tekst som ikke er kontrollert: linjeskift og andre
+  // kontrolltegn skal aldri slippe gjennom og bli til en falsk logglinje.
+  if (at < 1 || /[\s\p{Cc}]/u.test(value)) return '•••';
   return `${value.slice(0, Math.min(2, at))}•••${value.slice(at)}`;
 }

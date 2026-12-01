@@ -7,15 +7,17 @@ import { createApp } from './app.js';
 import { ConfigError, loadConfig } from './config.js';
 
 let config;
+let app;
 try {
   config = loadConfig();
+  // E-postoppsettet kontrolleres når leverandøren lages, og kan også stoppe oppstarten.
+  app = createApp(config);
 } catch (error) {
   if (!(error instanceof ConfigError)) throw error;
   console.error(`Minnebok kan ikke starte: ${error.message}`);
   process.exit(1);
 }
 
-const app = createApp(config);
 const { log } = app.services;
 const server = createServer(app.handler);
 // Et bilde på flere megabyte kan ta tid på dårlig mobilnett, men ingen forespørsel får
@@ -28,8 +30,24 @@ server.listen(config.port, config.host, () => {
   log.info(`Minnebok kjører på ${config.origin} (lytter på ${config.host}:${config.port})`);
   log.info(`Data: ${config.dataDir} – e-post: ${config.mail.provider} – påmelding: ${config.signupMode}`);
   if (config.dev) log.warn('Utviklingsmodus: engangskoden vises i nettleseren. Ikke bruk dette på nett.');
+  checkMail();
 });
 app.startMaintenance();
+
+// Prøver e-postoppsettet med en gang (koble til, kryptere, logge inn), så feil passord
+// eller en sperret port oppdages nå og ikke av den første som prøver å logge inn.
+// Tjeneren starter likevel: e-posttjeneren kan være nede bare akkurat nå.
+async function checkMail() {
+  const { mail } = app.services;
+  if (!mail.verify) return;
+  try {
+    await mail.verify();
+    log.info(`E-post: forbindelsen til ${config.mail.provider}-tjeneren virker.`);
+  } catch (error) {
+    log.warn(`E-postoppsettet virker ikke: ${error?.message ?? error}`);
+    log.warn('Ingen får engangskode, og dermed kan ingen logge inn, før dette er rettet. Se MAIL_* og SMTP_* i .env.example.');
+  }
+}
 
 function shutdown(signal) {
   log.info(`${signal}: avslutter`);
