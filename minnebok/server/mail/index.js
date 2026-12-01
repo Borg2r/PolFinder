@@ -75,7 +75,8 @@ export function checkMessage(message) {
   const recipient = parseEmail(to);
   if (!recipient.ok) throw invalid('mottakeren er ikke en gyldig e-postadresse');
   if (typeof subject !== 'string' || subject.trim() === '') throw invalid('emnet mangler');
-  if (subject.length > MAX_SUBJECT) throw invalid('emnet er for langt');
+  // Telt i hele tegn, som navnene: 60 ballonger er 60 tegn, ikke 120.
+  if ([...subject].length > MAX_SUBJECT) throw invalid('emnet er for langt');
   if (hasControlChars(subject) || !subject.isWellFormed()) throw invalid('emnet inneholder linjeskift eller kontrolltegn');
   if (typeof text !== 'string' || text === '') throw invalid('teksten mangler');
   if (html !== undefined && (typeof html !== 'string' || html === '')) throw invalid('HTML-teksten er ikke tekst');

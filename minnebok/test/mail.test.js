@@ -139,7 +139,7 @@ test('navn skrevet av brukere kan ikke gjøre invitasjonen til noe annet enn en 
   const long = inviteMail({ inviterName: 'K'.repeat(500), familyName: '🎈'.repeat(500), origin: ORIGIN });
   assert.ok(long.subject.includes(`${'K'.repeat(60)} har`) && !long.subject.includes('K'.repeat(61)));
   assert.ok(long.subject.includes(`«${'🎈'.repeat(60)}»`));
-  assert.ok(long.subject.length <= 200, 'emnet må få plass innenfor grensa leverandørene setter');
+  assert.ok([...long.subject].length <= 200, 'emnet må få plass innenfor grensa leverandørene setter');
   assert.ok(long.subject.isWellFormed());
 });
 
