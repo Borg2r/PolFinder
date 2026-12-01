@@ -104,9 +104,10 @@ test('navn skrevet av brukere kan ikke gjøre invitasjonen til noe annet enn en 
     familyName: '"><a href="https://evil.example/login">Klikk her</a>&amp;',
     origin: ORIGIN,
   });
-  // HTML: alt som kom fra brukeren er tekst. De eneste taggene er våre egne.
-  assert.doesNotMatch(hostile.html, /<script|<img|onerror=|<a href="https?:\/\/evil/i);
-  assert.ok(hostile.html.includes('&lt;script&gt;'));
+  // HTML: alt som kom fra brukeren er tekst uten vinkelparenteser og uten noe et
+  // e-postprogram kan gjøre om til en lenke. De eneste taggene er våre egne.
+  assert.doesNotMatch(hostile.html, /<script|<img|&lt;|https?:\/\/evil|evil\.example/i);
+  assert.doesNotMatch(hostile.subject + hostile.text, /[<>]|https?:\/\/evil|evil\.example/i);
   const links = [...hostile.html.matchAll(/href="([^"]*)"/g)].map((match) => match[1]);
   assert.deepEqual(links, [ORIGIN]);
 
@@ -116,7 +117,7 @@ test('navn skrevet av brukere kan ikke gjøre invitasjonen til noe annet enn en 
     familyName: 'Hansen\u0000\u001b[31m ny linje‮snudd​',
     origin: ORIGIN,
   });
-  assert.doesNotMatch(multiline.subject, /[\u0000-\u001f\u007f-\u009f  ‪-‮​]/);
+  assert.doesNotMatch(multiline.subject, /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u200b]/);
   assert.equal(multiline.subject.split('\n').length, 1);
   assert.ok(!multiline.text.includes('\nBcc'));
   assert.ok(!multiline.text.includes('\r'));
@@ -129,7 +130,9 @@ test('navn skrevet av brukere kan ikke gjøre invitasjonen til noe annet enn en 
     origin: ORIGIN,
   });
   for (const part of [phishing.subject, phishing.text, phishing.html]) {
-    assert.doesNotMatch(part.replaceAll(ORIGIN, ''), /https?:|:\/\/|www\.\w|\w\.example|@/);
+    // Vår egen adresse og vårt eget stilark (@media) er ikke brukerens tekst.
+    const ours = part.replaceAll(ORIGIN, '').replace(/<style[\s\S]*?<\/style>/g, '');
+    assert.doesNotMatch(ours, /https?:|:\/\/|www\.\w|\w\.example|@/);
   }
 
   // Lengden: 60 tegn per navn, telt i hele tegn.

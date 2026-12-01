@@ -136,6 +136,7 @@ export const MIGRATIONS = [
     thumb_bytes  INTEGER,
     medium_bytes INTEGER,
     full_bytes   INTEGER,
+    uploaded_at  INTEGER NOT NULL,                 -- siste opplasting av en størrelse
     created_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
     created_at   INTEGER NOT NULL
   ) STRICT;

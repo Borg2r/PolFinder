@@ -97,7 +97,7 @@ export function parseSender(raw) {
   let name = bracketed ? bracketed[1].trim() : '';
   // «"Minne, bok" <…>»: anførselstegnene er skrivemåte, ikke en del av navnet.
   if (name.length >= 2 && name.startsWith('"') && name.endsWith('"')) name = name.slice(1, -1).replace(/\\(["\\])/g, '$1').trim();
-  if (!address.ok || hasControlChars(name) || !name.isWellFormed() || name.length > MAX_SENDER_NAME) {
+  if (!address.ok || hasControlChars(value) || !name.isWellFormed() || name.length > MAX_SENDER_NAME) {
     throw new ConfigError(
       `MAIL_FROM er ikke en gyldig avsender (fikk «${safeText(value, [], 120)}»). Skriv navn og adresse slik: Minnebok <minnebok@example.no>.`,
     );

@@ -255,7 +255,7 @@ test('opplasting: samme størrelse en gang til erstatter den forrige', async (t)
   const again = await kari.upload(`${base}/media/${mid}/thumb`, bytes);
   assert.equal(again.status, 200);
   assert.deepEqual(again.body, { media: { id: mid, variants: ['thumb', 'medium', 'full'] } });
-  assert.deepEqual(mediaRow(app, mid), { ...before, thumb_bytes: 3333 });
+  assert.deepEqual(mediaRow(app, mid), { ...before, thumb_bytes: 3333, uploaded_at: before.uploaded_at + HOUR });
   assert.deepEqual((await kari.get(`${base}/media/${mid}/thumb`)).buffer, bytes);
   assert.equal(mediaCount(app, family), 1);
   assert.deepEqual(readdirSync(mediaDir(app, family, mid)).sort(), ['full.jpg', 'medium.jpg', 'thumb.jpg']);
@@ -683,7 +683,7 @@ test('plass: høyst 20 000 bilder i en minnebok, uansett hvor små de er', async
   const existing = await uploadMedia(kari, base, { variants: ['thumb'] });
   app.db.run(
     `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-     INSERT INTO media (id, family_id, thumb_bytes, created_at) SELECT printf('fyll-%05d', i), ?, 1, ? FROM n`,
+     INSERT INTO media (id, family_id, thumb_bytes, created_at, uploaded_at) SELECT printf('fyll-%05d', i), ?, 1, ?, 0 FROM n`,
     MAX_MEDIA_PER_FAMILY - 2, family.id, app.clock.now(),
   );
   assert.equal((await kari.upload(`${base}/media/${newId()}/thumb`, fakeJpeg())).status, 200);

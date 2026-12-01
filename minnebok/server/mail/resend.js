@@ -44,6 +44,10 @@ export function createResendProvider({ config }, overrides = {}) {
       // Svar fra API-et kan sitere både nøkkelen og mottakeren. Ingen av delene skal i loggen.
       const clean = (value) => safeText(value, [[apiKey, '***'], [to, maskEmail(to)]]);
 
+      // Egen klokke i stedet for AbortSignal.timeout(): den holder ikke prosessen i live, så
+      // et kall som henger kunne ellers bli stående uten noen gang å gi feil.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new DOMException('Tidsavbrudd', 'TimeoutError')), timeoutMs);
       let response;
       let raw;
       try {
@@ -57,7 +61,7 @@ export function createResendProvider({ config }, overrides = {}) {
           body: JSON.stringify({ from, to: [to], subject, text, html }),
           // API-et skal aldri sende oss videre. Gjør det det likevel, følger ikke nøkkelen med.
           redirect: 'error',
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: controller.signal,
         });
         raw = await response.text();
       } catch (error) {
@@ -66,6 +70,8 @@ export function createResendProvider({ config }, overrides = {}) {
           ? `svarte ikke innen ${timeoutMs / 1000} s`
           : `fikk ikke kontakt (${clean(error?.cause?.code ?? error?.message ?? error)})`;
         throw new MailError(`Resend: ${reason}.`, { temporary: true });
+      } finally {
+        clearTimeout(timer);
       }
 
       let body = null;

@@ -401,7 +401,8 @@ test('setCrop klemmer, avrunder og fjerner standardutsnittet', () => {
   const crop = (d, slot = 1) => page(d, 'photos1').items[slot].crop;
   assert.deepEqual(crop(applied(doc, { type: 'setCrop', pageId: 'photos1', slot: 1, crop: { x: 0.12345, y: 0.9, z: 1.5 } })), { x: 0.123, y: 0.9, z: 1.5 });
   assert.deepEqual(crop(applied(doc, { type: 'setCrop', pageId: 'photos1', slot: 1, crop: { x: -3, y: 7, z: 99 } })), { x: 0, y: 1, z: 4 });
-  assert.deepEqual(crop(applied(doc, { type: 'setCrop', pageId: 'photos1', slot: 1, crop: { x: 0.5, y: 0.4, z: 0 } }), 0), { x: 0.2, y: 0.3, z: 2 });
+  // Zoom under 1 klemmes til 1. På en plass uten utsnitt er det standarden: ingen endring.
+  noop(doc, { type: 'setCrop', pageId: 'photos1', slot: 1, crop: { x: 0.5, y: 0.4, z: 0 } });
   // null og standardutsnittet fjerner feltet – resten av tingen står.
   for (const value of [null, { x: 0.5, y: 0.4, z: 1 }, { x: 0.5, y: 0.4, z: 0.2 }, { x: 0.5001, y: 0.4004, z: 1 }]) {
     const reset = applied(doc, { type: 'setCrop', pageId: 'photos1', slot: 0, crop: value });

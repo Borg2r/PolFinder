@@ -88,7 +88,7 @@ function seedContent(app, family, owner) {
   );
   app.db.run('INSERT INTO entry_children (entry_id, child_id) VALUES (?, ?)', entryId, child.id);
   app.db.run(
-    'INSERT INTO media (id, family_id, entry_id, thumb_bytes, medium_bytes, full_bytes, created_at) VALUES (?, ?, ?, 1, 2, 3, ?)',
+    'INSERT INTO media (id, family_id, entry_id, thumb_bytes, medium_bytes, full_bytes, created_at, uploaded_at) VALUES (?, ?, ?, 1, 2, 3, ?, 0)',
     newId(), family.id, entryId, now,
   );
   app.db.run(

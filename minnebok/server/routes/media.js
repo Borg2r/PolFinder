@@ -100,7 +100,14 @@ export default function register(router, services) {
         throw new HttpError(413, 'quota_exceeded', 'Det er ikke plass til flere bilder i denne minneboka.');
       }
       if (!row) {
-        db.run('INSERT INTO media (id, family_id, created_by, created_at) VALUES (?, ?, ?, ?)', mid, fid, ctx.user.id, ctx.now());
+        db.run(
+          'INSERT INTO media (id, family_id, created_by, created_at, uploaded_at) VALUES (?, ?, ?, ?, ?)',
+          mid,
+          fid,
+          ctx.user.id,
+          ctx.now(),
+          ctx.now(),
+        );
       }
     });
   }
@@ -112,12 +119,14 @@ export default function register(router, services) {
     return db.get(
       `UPDATE media
           SET ${BYTES_COLUMN[variant]} = ?,
+              uploaded_at = ?,
               width = COALESCE(?, width),
               height = COALESCE(?, height),
               taken_at = COALESCE(?, taken_at)
         WHERE id = ? AND family_id = ?
         RETURNING thumb_bytes, medium_bytes, full_bytes`,
       size,
+      clock(),
       isFull ? width : null,
       isFull ? height : null,
       takenAt,
@@ -205,8 +214,10 @@ export default function register(router, services) {
 
   // ---------- Rydding ----------
 
-  // Bilder som ikke hører til noe minne og ikke er profilbildet til et barn.
-  const ABANDONED = `entry_id IS NULL AND created_at < ?
+  // Bilder som ikke hører til noe minne og ikke er profilbildet til et barn. Fristen
+  // regnes fra siste opplasting: en telefon som fortsetter der den slapp etter et døgn
+  // uten dekning, skal ikke miste bildet idet det blir komplett.
+  const ABANDONED = `entry_id IS NULL AND uploaded_at < ?
     AND NOT EXISTS (SELECT 1 FROM children c WHERE c.family_id = media.family_id AND c.avatar_media_id = media.id)`;
 
   /**
