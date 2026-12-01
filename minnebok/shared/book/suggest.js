@@ -667,6 +667,9 @@ export function nextTemplate(doc, pageId, ctx) {
   const index = pageIndex(doc, pageId);
   if (!isInterior(doc, index)) return null;
   const page = doc.pages[index];
+  // Skillesider og barnesider er ikke med i runden: derfra ville man aldri kommet tilbake.
+  // De kan fortsatt byttes bevisst i malvelgeren.
+  if (templateOf(page.template)?.group === 'special') return null;
   const { content, list } = candidatesFor(doc, page, ctx);
   if (content.photos.length + content.texts.length === 0 || list.length === 0) return null;
   const at = list.findIndex((c) => c.template.id === page.template);
