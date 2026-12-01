@@ -1,0 +1,309 @@
+// Innlogging med engangskode på e-post, sett utenfra: hele flyten gjennom API-et, med
+// e-postene fanget opp av testleverandøren.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DAY, HOUR, MINUTE, startApp } from './helpers.js';
+
+const KARI = 'kari@example.no';
+
+async function start(t, env = {}) {
+  const app = await startApp({ OWNER_EMAILS: KARI, ...env });
+  t.after(() => app.close());
+  return app;
+}
+
+const codeIn = (mail) => /\b(\d{6})\b/.exec(mail.text)[1];
+// Sendingen ventes ikke på i lukket modus: gi den et øyeblikk til å nå testleverandøren.
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+/** Ber om kode og logger inn. Returnerer klienten (med kjeks) og svaret fra verify. */
+async function signIn(app, email, client = app.client()) {
+  const before = app.sent.length;
+  const asked = await client.post('/api/auth/request-code', { email });
+  assert.equal(asked.status, 200);
+  await settle();
+  assert.equal(app.sent.length, before + 1, 'det skulle gått ut én e-post');
+  const verified = await client.post('/api/auth/verify', { email, code: codeIn(app.sent.at(-1)) });
+  return { client, verified };
+}
+
+test('eieren ber om kode, får den på e-post og logger inn', async (t) => {
+  const app = await start(t);
+  const client = app.client();
+  const asked = await client.post('/api/auth/request-code', { email: '  Kari@Example.NO ' });
+  assert.equal(asked.status, 200);
+  assert.deepEqual(asked.body, { ok: true, email: KARI, resendAfter: 60, expiresIn: 600 });
+  await settle();
+
+  assert.equal(app.sent.length, 1);
+  const mail = app.sent[0];
+  assert.equal(mail.to, KARI);
+  const code = codeIn(mail);
+  assert.ok(mail.subject.startsWith(code), 'koden står først i emnet, så den synes i varselet');
+  assert.ok(mail.html.includes(code));
+  // Koden ligger ikke i klartekst i databasen.
+  assert.ok(!JSON.stringify(app.db.all('SELECT * FROM otp_codes')).includes(code));
+
+  assert.equal((await client.get('/api/me')).status, 401);
+  const verified = await client.post('/api/auth/verify', { email: KARI, code: `${code.slice(0, 3)} ${code.slice(3)}` });
+  assert.equal(verified.status, 200);
+  assert.equal(verified.body.isNew, true);
+  assert.equal(verified.body.user.email, KARI);
+  assert.match(verified.headers.get('set-cookie'), /^minnebok=[\w-]{43}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+$/);
+
+  const me = await client.get('/api/me');
+  assert.equal(me.status, 200);
+  assert.deepEqual(me.body, { user: { id: verified.body.user.id, email: KARI, name: '' }, families: [], canCreateFamily: true, dev: false });
+
+  // Neste gang er hun ikke ny.
+  app.clock.advance(2 * MINUTE);
+  const again = await signIn(app, KARI);
+  assert.equal(again.verified.body.isNew, false);
+  assert.equal(again.verified.body.user.id, verified.body.user.id);
+});
+
+test('en kode virker én gang, i ti minutter, og bare den nyeste gjelder', async (t) => {
+  const app = await start(t);
+  const client = app.client();
+  const invalid = async (code) => {
+    const res = await client.post('/api/auth/verify', { email: KARI, code });
+    assert.equal(res.status, 400);
+    assert.equal(res.body.error.code, 'invalid_code');
+  };
+
+  // Brukt kode.
+  const first = await signIn(app, KARI, client);
+  assert.equal(first.verified.status, 200);
+  await invalid(codeIn(app.sent.at(-1)));
+
+  // Utløpt kode.
+  app.clock.advance(2 * MINUTE);
+  await client.post('/api/auth/request-code', { email: KARI });
+  await settle();
+  const expired = codeIn(app.sent.at(-1));
+  app.clock.advance(10 * MINUTE + 1000);
+  await invalid(expired);
+
+  // En ny kode gjør den forrige ugyldig.
+  await client.post('/api/auth/request-code', { email: KARI });
+  await settle();
+  const older = codeIn(app.sent.at(-1));
+  app.clock.advance(2 * MINUTE);
+  await client.post('/api/auth/request-code', { email: KARI });
+  await settle();
+  const newer = codeIn(app.sent.at(-1));
+  if (older !== newer) await invalid(older);
+  assert.equal((await client.post('/api/auth/verify', { email: KARI, code: newer })).status, 200);
+
+  // Tull i stedet for kode gir samme svar, eller en valideringsfeil – aldri innlogging.
+  await invalid('abcdef');
+  await invalid('12345');
+  assert.equal((await client.post('/api/auth/verify', { email: KARI, code: 123456 })).status, 400);
+  assert.equal((await client.post('/api/auth/verify', { email: 'tull', code: '123456' })).status, 400);
+});
+
+test('fem feil koder, og koden er brukt opp – også for den som så får riktig kode', async (t) => {
+  const app = await start(t);
+  const client = app.client();
+  await client.post('/api/auth/request-code', { email: KARI });
+  await settle();
+  const code = codeIn(app.sent[0]);
+  const wrong = code === '000000' ? '111111' : '000000';
+  for (let i = 0; i < 5; i += 1) {
+    assert.equal((await client.post('/api/auth/verify', { email: KARI, code: wrong })).status, 400);
+  }
+  assert.equal((await client.post('/api/auth/verify', { email: KARI, code })).status, 400);
+  assert.equal(app.db.get('SELECT COUNT(*) AS n FROM otp_codes').n, 0);
+  assert.equal((await client.get('/api/me')).status, 401);
+});
+
+test('for mange feil koder stopper videre forsøk for adressen en time', async (t) => {
+  const app = await start(t);
+  const client = app.client();
+  let status;
+  for (let i = 0; i < 11; i += 1) {
+    status = (await client.post('/api/auth/verify', { email: KARI, code: '000000' })).status;
+  }
+  assert.equal(status, 429);
+  app.clock.advance(HOUR + MINUTE);
+  assert.equal((await client.post('/api/auth/verify', { email: KARI, code: '000000' })).status, 400);
+});
+
+test('lukket modus: en ukjent adresse får samme svar, men ingen e-post, ingen kode og ingen konto', async (t) => {
+  const app = await start(t);
+  const known = await app.anon.post('/api/auth/request-code', { email: KARI });
+  const unknown = await app.anon.post('/api/auth/request-code', { email: 'fremmed@example.no' });
+  await settle();
+  assert.equal(unknown.status, 200);
+  assert.deepEqual({ ...unknown.body, email: '' }, { ...known.body, email: '' });
+  assert.deepEqual(app.sent.map((mail) => mail.to), [KARI]);
+  assert.equal(app.db.get("SELECT COUNT(*) AS n FROM otp_codes WHERE email = 'fremmed@example.no'").n, 0);
+  assert.equal((await app.anon.post('/api/auth/verify', { email: 'fremmed@example.no', code: '123456' })).status, 400);
+  assert.equal(app.db.get('SELECT COUNT(*) AS n FROM users').n, 0);
+
+  // Grensene gjelder likt for ukjente adresser, ellers ville grensa selv røpet hvem som er med.
+  const again = await app.anon.post('/api/auth/request-code', { email: 'fremmed@example.no' });
+  assert.equal(again.status, 429);
+  assert.ok(again.body.retryAfter > 0);
+});
+
+test('åpen modus: hvem som helst kan logge inn, og får vite det hvis e-posten ikke gikk ut', async (t) => {
+  const app = await start(t, { SIGNUP_MODE: 'open', OWNER_EMAILS: '' });
+  const { client, verified } = await signIn(app, 'ny@example.no');
+  assert.equal(verified.status, 200);
+  assert.equal((await client.get('/api/me')).body.canCreateFamily, true);
+
+  app.mail.failNext = new Error('tjeneren svarte ikke');
+  const failed = await app.anon.post('/api/auth/request-code', { email: 'annen@example.no' });
+  assert.equal(failed.status, 502);
+  assert.equal(failed.body.error.code, 'mail_failed');
+});
+
+test('en invitert adresse blir medlem idet den logger inn, og kan ikke lage egen minnebok', async (t) => {
+  const app = await start(t);
+  const kari = app.login(KARI, 'Kari');
+  const family = app.seedFamily(kari, 'Familien Hansen');
+  const invited = await kari.post(`/api/families/${family.id}/invites`, { email: 'bestemor@example.no', name: 'Bestemor', role: 'viewer', sendMail: false });
+  assert.equal(invited.status, 201);
+
+  const { client, verified } = await signIn(app, 'bestemor@example.no');
+  assert.equal(verified.status, 200);
+  assert.equal(verified.body.isNew, true);
+  const me = (await client.get('/api/me')).body;
+  assert.deepEqual(me.families, [{ id: family.id, name: 'Familien Hansen', role: 'viewer' }]);
+  assert.equal(me.canCreateFamily, false);
+  assert.equal(app.db.get('SELECT COUNT(*) AS n FROM invites').n, 0);
+  assert.equal((await client.get(`/api/families/${family.id}`)).status, 200);
+  assert.equal((await client.post('/api/families', { name: 'Min egen' })).status, 403);
+});
+
+test('en invitasjon som trekkes tilbake før innlogging gir ingen tilgang, selv med gyldig kode', async (t) => {
+  const app = await start(t);
+  const kari = app.login(KARI, 'Kari');
+  const family = app.seedFamily(kari);
+  const { invite } = (await kari.post(`/api/families/${family.id}/invites`, { email: 'onkel@example.no', role: 'editor', sendMail: false })).body;
+  await app.anon.post('/api/auth/request-code', { email: 'onkel@example.no' });
+  await settle();
+  const code = codeIn(app.sent.at(-1));
+  assert.equal((await kari.del(`/api/families/${family.id}/invites/${invite.id}`)).status, 204);
+  assert.equal((await app.anon.post('/api/auth/verify', { email: 'onkel@example.no', code })).status, 400);
+  assert.equal(app.db.get("SELECT COUNT(*) AS n FROM users WHERE email = 'onkel@example.no'").n, 0);
+});
+
+test('grenser for å be om kode: én i minuttet, fem i timen og ti i døgnet per adresse', async (t) => {
+  const app = await start(t);
+  const ask = async () => (await app.anon.post('/api/auth/request-code', { email: KARI })).status;
+  assert.equal(await ask(), 200);
+  assert.equal(await ask(), 429);
+  for (let i = 0; i < 4; i += 1) {
+    app.clock.advance(MINUTE + 1000);
+    assert.equal(await ask(), 200);
+  }
+  app.clock.advance(MINUTE + 1000);
+  assert.equal(await ask(), 429, 'sjette i samme time');
+  app.clock.advance(HOUR);
+  for (let i = 0; i < 5; i += 1) {
+    assert.equal(await ask(), 200);
+    app.clock.advance(MINUTE + 1000);
+  }
+  app.clock.advance(HOUR);
+  assert.equal(await ask(), 429, 'ellevte i samme døgn');
+  app.clock.advance(DAY);
+  assert.equal(await ask(), 200);
+});
+
+test('grense per IP-adresse: én maskin kan ikke gå gjennom mange adresser', async (t) => {
+  const app = await start(t);
+  let last;
+  for (let i = 0; i < 21; i += 1) {
+    last = await app.anon.post('/api/auth/request-code', { email: `person${i}@example.no` });
+  }
+  assert.equal(last.status, 429);
+  assert.equal((await app.anon.post('/api/auth/request-code', { email: KARI })).status, 429);
+});
+
+test('nødbremsen: aldri flere e-poster i døgnet enn MAIL_DAILY_CAP, men svaret er det samme', async (t) => {
+  const app = await start(t, { SIGNUP_MODE: 'open', MAIL_DAILY_CAP: '3' });
+  for (let i = 0; i < 5; i += 1) {
+    const res = await app.anon.post('/api/auth/request-code', { email: `person${i}@example.no` });
+    assert.equal(res.status, 200);
+  }
+  assert.equal(app.sent.length, 3);
+});
+
+test('utviklingsmodus viser koden i svaret – ellers aldri', async (t) => {
+  const dev = await start(t, { MINNEBOK_DEV: '1' });
+  const res = await dev.anon.post('/api/auth/request-code', { email: KARI });
+  await settle();
+  assert.equal(res.body.devCode, codeIn(dev.sent[0]));
+  assert.equal((await dev.anon.post('/api/auth/request-code', { email: 'fremmed@example.no' })).body.devCode, undefined);
+
+  const prod = await start(t);
+  assert.equal((await prod.anon.post('/api/auth/request-code', { email: KARI })).body.devCode, undefined);
+});
+
+test('ugyldig e-postadresse avvises med feltnavn, og ingenting sendes', async (t) => {
+  const app = await start(t);
+  for (const email of ['', 'kari', 'kari@', 'Kari <kari@example.no>', 'kari@example.no\r\nBcc: x@example.no', null, 42]) {
+    const res = await app.anon.post('/api/auth/request-code', { email });
+    assert.equal(res.status, 400, JSON.stringify(email));
+    assert.equal(res.body.field, 'email');
+  }
+  assert.equal(app.sent.length, 0);
+});
+
+test('logg ut avslutter denne enheten, logg ut overalt avslutter alle', async (t) => {
+  const app = await start(t);
+  const phone = (await signIn(app, KARI)).client;
+  app.clock.advance(2 * MINUTE);
+  const laptop = (await signIn(app, KARI)).client;
+  app.clock.advance(2 * MINUTE);
+  const tablet = (await signIn(app, KARI)).client;
+  assert.equal(app.db.get('SELECT COUNT(*) AS n FROM sessions').n, 3);
+
+  const oldCookie = phone.cookie;
+  const out = await phone.post('/api/auth/logout');
+  assert.equal(out.status, 204);
+  assert.match(out.headers.get('set-cookie'), /^minnebok=; .*Max-Age=0/);
+  assert.equal(out.headers.get('clear-site-data'), '"cache"');
+  // Kjeksen er verdiløs også om noen har tatt vare på den.
+  assert.equal((await app.client(oldCookie).get('/api/me')).status, 401);
+  assert.equal((await laptop.get('/api/me')).status, 200);
+
+  assert.equal((await laptop.post('/api/auth/logout-all')).status, 204);
+  assert.equal((await tablet.get('/api/me')).status, 401);
+  assert.equal(app.db.get('SELECT COUNT(*) AS n FROM sessions').n, 0);
+  assert.equal((await app.anon.post('/api/auth/logout')).status, 401);
+});
+
+test('ny innlogging i samme nettleser erstatter den gamle', async (t) => {
+  const app = await start(t, { SIGNUP_MODE: 'open' });
+  const { client } = await signIn(app, KARI);
+  const first = client.cookie;
+  await signIn(app, 'ola@example.no', client);
+  assert.equal((await client.get('/api/me')).body.user.email, 'ola@example.no');
+  assert.equal((await app.client(first).get('/api/me')).status, 401);
+});
+
+test('navnet kan endres, og kontrolleres', async (t) => {
+  const app = await start(t);
+  const kari = app.login(KARI, '');
+  const ok = await kari.patch('/api/me', { name: '  Kari   Hansen ' });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.user.name, 'Kari Hansen');
+  assert.equal((await kari.get('/api/me')).body.user.name, 'Kari Hansen');
+  for (const name of ['', '   ', 'x'.repeat(61), 42, null]) {
+    assert.equal((await kari.patch('/api/me', { name })).status, 400, JSON.stringify(name));
+  }
+  assert.equal((await app.anon.patch('/api/me', { name: 'Hvem' })).status, 401);
+});
+
+test('utløpte koder ryddes bort', async (t) => {
+  const app = await start(t);
+  await app.anon.post('/api/auth/request-code', { email: KARI });
+  assert.equal(app.db.get('SELECT COUNT(*) AS n FROM otp_codes').n, 1);
+  app.clock.advance(11 * MINUTE);
+  app.app.runMaintenance();
+  assert.equal(app.db.get('SELECT COUNT(*) AS n FROM otp_codes').n, 0);
+});

@@ -152,6 +152,7 @@ export const MIGRATIONS = [
     year       INTEGER NOT NULL,
     doc        TEXT NOT NULL,
     page_count INTEGER NOT NULL DEFAULT 0,
+    cover_media_id TEXT,                           -- bildet på forsiden, til boklista
     version    INTEGER NOT NULL DEFAULT 1,
     created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
     created_at INTEGER NOT NULL,
