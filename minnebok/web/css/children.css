@@ -1,0 +1,630 @@
+/* Barna: lista med ett kort per barn, profilen, og skjemaet for et barn (som også
+   brukes i velkomsten). Barnets farge er en ring eller en prikk – aldri en hel flate. */
+
+/* ---------- Fargevalget ---------- */
+
+.child-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1);
+  /* Prikkene er 32 px i en rute på 44: trekk raden ut, så første prikk flukter med feltene. */
+  margin: -4px -6px;
+}
+
+.child-swatch {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  cursor: pointer;
+}
+
+/* Radioknappen ligger usynlig over hele ruta: den tar trykket og tastaturet. */
+.child-swatch-input {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.child-swatch-dot {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--child);
+  color: var(--child-on);
+  transition:
+    box-shadow var(--t-micro) var(--ease),
+    transform var(--t-micro) var(--ease);
+}
+
+.child-swatch:hover .child-swatch-dot {
+  transform: scale(1.06);
+}
+
+/* Valgt: hake i prikken og en ring utenfor – ikke bare fargen selv. */
+.child-swatch.is-selected .child-swatch-dot {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--child);
+}
+
+.child-swatch-input:focus-visible + .child-swatch-dot {
+  outline: 2px solid var(--focus);
+  outline-offset: 5px;
+}
+
+.child-date {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Tomt datofelt på iPhone krymper uten dette. */
+input[type='date'].child-date {
+  min-width: 100%;
+  -webkit-appearance: none;
+}
+
+.child-form {
+  display: grid;
+  gap: var(--s-4);
+}
+
+.child-form .field + .field {
+  margin-top: 0;
+}
+
+/* ---------- Lista ---------- */
+
+.child-cards {
+  display: grid;
+  gap: var(--s-3);
+}
+
+.child-card {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: 104px;
+  padding: var(--s-4) var(--s-3) var(--s-4) 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  color: var(--ink);
+  text-decoration: none;
+  transition: border-color var(--t-micro) var(--ease);
+}
+
+.child-card:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.child-card .avatar-ring {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--child);
+}
+
+.child-card-body {
+  flex: 1 1 auto;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.child-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+}
+
+.child-card-name {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-24);
+  font-weight: 600;
+  line-height: var(--lh-display);
+  letter-spacing: -0.012em;
+  overflow-wrap: anywhere;
+}
+
+.child-card-age {
+  color: var(--accent);
+}
+
+.child-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-15);
+  line-height: 1.35;
+  color: var(--ink-2);
+}
+
+.child-card-meta.is-soon {
+  font-weight: 600;
+  color: var(--gold-ink);
+}
+
+.child-card-counts {
+  display: flex;
+  gap: var(--s-4);
+  margin-top: 5px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.child-card-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.child-card-go {
+  color: var(--line-strong);
+}
+
+.child-archived {
+  margin-top: var(--s-6);
+  border-top: 1px solid var(--line);
+}
+
+.child-archived-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 52px;
+  font-size: var(--fs-15);
+  font-weight: 650;
+  color: var(--ink-2);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.child-archived-summary::-webkit-details-marker {
+  display: none;
+}
+
+.child-archived-summary:hover {
+  color: var(--ink);
+}
+
+.child-archived-chevron {
+  transition: rotate var(--t-micro) var(--ease);
+}
+
+.child-archived[open] .child-archived-chevron {
+  rotate: 90deg;
+}
+
+.child-archived-count {
+  font-weight: 500;
+}
+
+.child-archived-list {
+  display: grid;
+  gap: 2px;
+  padding-bottom: var(--s-3);
+}
+
+.child-archived-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 56px;
+  padding: 0 var(--s-2);
+  border-radius: 10px;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.child-archived-item:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+/* Arkiverte er dempet: de er her, men ikke i veien. */
+.child-archived-item .avatar {
+  opacity: 0.6;
+}
+
+.child-archived-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- Profilen ---------- */
+
+.child-head {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: var(--s-4);
+  padding-top: var(--s-3);
+  text-align: center;
+}
+
+.child-head-text {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.child-name {
+  font-size: var(--fs-38);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.child-age {
+  font-size: var(--fs-30);
+  color: var(--accent);
+}
+
+.child-born {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 14px;
+  margin-top: 2px;
+  font-size: var(--fs-15);
+  color: var(--ink-2);
+}
+
+.child-soon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  color: var(--gold-ink);
+}
+
+.child-head-edit {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.child-archived-note {
+  margin-top: var(--s-5);
+}
+
+/* Tre tall på rad, skilt med hårstreker – som en liten faktaboks i en bok. */
+.child-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  margin: var(--s-5) 0 0;
+  border-block: 1px solid var(--line);
+}
+
+.child-stat {
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: 2px;
+  padding: 14px var(--s-1) 12px;
+  min-width: 0;
+}
+
+.child-stat + .child-stat {
+  border-left: 1px solid var(--line);
+}
+
+.child-stat-count {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-30);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.child-stat-label {
+  font-size: 0.75rem;
+  letter-spacing: 0.08em;
+}
+
+.child-new {
+  display: block;
+  margin-top: var(--s-5);
+}
+
+.child-new .menu-list {
+  left: 0;
+  right: 0;
+  max-width: none;
+}
+
+.child-tabs {
+  margin-top: var(--s-5);
+}
+
+.child-panel {
+  margin-top: var(--s-5);
+}
+
+.child-more {
+  display: flex;
+  justify-content: center;
+  margin-top: var(--s-5);
+}
+
+.child-more-error {
+  margin-top: var(--s-4);
+}
+
+.child-quotes {
+  display: grid;
+  gap: var(--s-3);
+}
+
+/* Milepælene: en loddrett strek med et gullsegl ved hver, nyeste øverst. */
+.child-timeline {
+  position: relative;
+  display: grid;
+  gap: var(--s-2);
+}
+
+.child-timeline::before {
+  content: '';
+  position: absolute;
+  left: 14px;
+  top: 24px;
+  bottom: 24px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--line);
+}
+
+.child-ms {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--s-3);
+}
+
+.child-ms-mark {
+  position: relative;
+  margin-top: 15px;
+  border-radius: 50%;
+  /* Papir rundt seglet, så streken ikke går helt inntil. */
+  box-shadow: 0 0 0 4px var(--paper);
+  background: var(--paper);
+}
+
+.child-ms-body {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: 12px 14px 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  color: var(--ink);
+  text-decoration: none;
+  transition: border-color var(--t-micro) var(--ease);
+}
+
+.child-ms-body:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+.child-ms-text {
+  flex: 1 1 auto;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.child-ms-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+}
+
+.child-ms-age {
+  font-size: var(--fs-20);
+  color: var(--accent);
+}
+
+.child-ms-title {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-20);
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.012em;
+  overflow-wrap: anywhere;
+}
+
+.child-ms-note {
+  margin-top: 2px;
+  font-size: var(--fs-15);
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.child-ms-photo {
+  flex: none;
+  width: 60px;
+  padding: 3px;
+  rotate: 1.5deg;
+}
+
+/* Bildene: papirkopier i et rutenett. */
+.child-photos {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.child-photo {
+  display: block;
+  border-radius: var(--r-print);
+  transition: transform var(--t-micro) var(--ease);
+}
+
+.child-photo:hover {
+  transform: translateY(-2px);
+}
+
+.child-photo .photo-framed {
+  padding: 4px;
+}
+
+/* Litt på skrå, hver sin vei – som kopier lagt utover et bord. */
+.child-photos > :nth-child(4n + 1) .photo { rotate: -1.1deg; }
+.child-photos > :nth-child(4n + 2) .photo { rotate: 0.8deg; }
+.child-photos > :nth-child(4n + 3) .photo { rotate: -0.4deg; }
+.child-photos > :nth-child(4n + 4) .photo { rotate: 1.2deg; }
+
+/* Flere bilder i samme minne: et lite merke i hjørnet. */
+.child-photo-more {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  background: rgb(42 36 32 / 0.72);
+  border-radius: var(--r-full);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.child-photo-skeleton {
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: var(--r-print);
+}
+
+/* ---------- Redigering av profilen ---------- */
+
+.child-edit-photo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3) var(--s-4);
+  padding: 4px 4px var(--s-1);
+}
+
+.child-edit-photo .avatar-ring {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px var(--child);
+}
+
+.child-edit-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+}
+
+.child-edit-photo-error {
+  flex: 1 1 100%;
+}
+
+.child-edit-more {
+  display: grid;
+  margin-top: var(--s-2);
+  border-top: 1px solid var(--line);
+}
+
+.child-edit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4);
+  padding: var(--s-3) 0;
+}
+
+.child-edit-row + .child-edit-row {
+  border-top: 1px solid var(--line);
+}
+
+.child-edit-row-text {
+  font-size: var(--fs-15);
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+.btn.child-edit-delete,
+.btn.child-edit-delete:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+.btn.child-edit-delete:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+/* ---------- Større skjermer ---------- */
+
+@media (min-width: 640px) {
+  .child-photos {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+}
+
+@media (min-width: 900px) {
+  .child-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s-4);
+  }
+
+  .child-head {
+    grid-template-columns: auto minmax(0, 1fr);
+    justify-items: start;
+    align-items: center;
+    gap: var(--s-6);
+    padding: var(--s-2) 56px 0 6px;
+    text-align: left;
+  }
+
+  .child-head-text {
+    justify-items: start;
+  }
+
+  .child-born {
+    justify-content: flex-start;
+  }
+
+  .child-head-avatar {
+    --size: 128px !important;
+  }
+
+  .child-new {
+    display: inline-flex;
+  }
+
+  .child-new .menu-list {
+    right: auto;
+    min-width: 260px;
+  }
+}

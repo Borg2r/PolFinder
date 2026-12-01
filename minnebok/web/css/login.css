@@ -1,0 +1,343 @@
+/* Innlogging og velkomst: sidene uten meny. Førsteinntrykket – merket, én rolig setning
+   og ett felt, med god luft rundt. På større skjermer ligger skjemaet på et eget ark. */
+
+.login {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  justify-items: center;
+  gap: var(--s-6);
+  min-height: 100dvh;
+  padding: calc(clamp(28px, 8dvh, 88px) + env(safe-area-inset-top, 0px)) max(var(--s-5), env(safe-area-inset-right, 0px))
+    calc(var(--s-5) + env(safe-area-inset-bottom, 0px)) max(var(--s-5), env(safe-area-inset-left, 0px));
+}
+
+.login-column {
+  display: grid;
+  align-content: start;
+  gap: var(--s-6);
+  width: 100%;
+  max-width: 400px;
+}
+
+/* ---------- Merket ---------- */
+
+.login-brand {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-3);
+  text-align: center;
+}
+
+.login-brand .brand-mark {
+  border-radius: 22%;
+  box-shadow: var(--shadow-print);
+}
+
+.login-name {
+  margin-top: 2px;
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-38);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.login-tagline {
+  max-width: 32ch;
+  color: var(--ink-2);
+  text-wrap: balance;
+}
+
+/* Velkomsten: merket er bare en hilsen øverst – stegene skal ha plassen. */
+.login-compact .login-brand {
+  grid-auto-flow: column;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+}
+
+.login-compact .login-name {
+  margin: 0;
+  font-size: var(--fs-24);
+  letter-spacing: -0.015em;
+}
+
+.login-compact .login-column {
+  gap: var(--s-5);
+}
+
+/* ---------- Skjemaet ---------- */
+
+.login-card {
+  display: grid;
+  gap: var(--s-4);
+  min-width: 0;
+}
+
+.login-card .field + .field {
+  margin-top: 0;
+}
+
+.login-title {
+  font-size: var(--fs-24);
+}
+
+.login-lead {
+  margin-top: calc(var(--s-2) * -1);
+  color: var(--ink-2);
+}
+
+.login-address {
+  font-weight: 650;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* Kodefeltet: seks store sifre med luft imellom, midt i feltet. */
+.input.login-code {
+  min-height: 64px;
+  /* Luften etter siste siffer ville ellers dratt tallene ut av midten. */
+  padding: 8px 14px 8px calc(14px + 0.32em);
+  font-size: var(--fs-30);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.32em;
+  text-align: center;
+}
+
+.login-code::placeholder {
+  font-weight: 400;
+  color: var(--line-strong);
+}
+
+.login-notice {
+  font-size: var(--fs-15);
+  font-weight: 600;
+  color: var(--ok);
+}
+
+.login-notice:empty {
+  display: none;
+}
+
+.login-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s-1) var(--s-2);
+  margin-inline: -12px;
+}
+
+.login-hint {
+  margin-top: calc(var(--s-2) * -1);
+  font-size: var(--fs-13);
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+/* Bare i utviklingsmodus: koden vises, så innlogging kan prøves uten e-post.
+   Stiplet og dempet, så ingen tar den for en del av appen. */
+.login-dev {
+  display: grid;
+  gap: 2px;
+  padding: 10px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-control);
+  font-size: var(--fs-13);
+  line-height: 1.4;
+  color: var(--ink-2);
+  text-align: left;
+}
+
+.login-dev:hover:not(:disabled) {
+  background: var(--sunken);
+}
+
+.login-dev-label {
+  font-weight: 650;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.login-dev-code {
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ink);
+}
+
+/* ---------- Eksempelet nederst ---------- */
+
+.login-sample {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-2);
+  max-width: 400px;
+  padding-top: var(--s-5);
+  border-top: 1px solid var(--line);
+  text-align: center;
+}
+
+.login-sample-quote {
+  font-size: var(--fs-20);
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.login-sample-quote::before {
+  content: '«';
+  margin-right: 0.04em;
+  color: var(--accent);
+}
+
+.login-sample-quote::after {
+  content: '»';
+  margin-left: 0.04em;
+  color: var(--accent);
+}
+
+.login-sample-by {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: var(--fs-15);
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.login-sample-dot {
+  align-self: center;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--child-c1);
+}
+
+.login-sample-age {
+  color: var(--accent);
+}
+
+/* Lav skjerm (eller tastaturet oppe): skjemaet er viktigere enn pynten. */
+@media (max-height: 660px) {
+  .login-sample {
+    display: none;
+  }
+}
+
+/* ---------- Velkomsten ---------- */
+
+.welcome-steps {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.welcome-step {
+  width: 28px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  transition: background-color var(--t-sheet) var(--ease);
+}
+
+.welcome-step.is-done {
+  background: var(--line-strong);
+}
+
+.welcome-step.is-current {
+  background: var(--accent);
+}
+
+/* Barnet slik det kommer til å se ut, mens det fylles inn. */
+.welcome-preview {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  background: var(--sunken);
+  border-radius: var(--r-card);
+}
+
+.welcome-preview-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.welcome-preview-name {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-24);
+  font-weight: 600;
+  line-height: var(--lh-display);
+  overflow-wrap: anywhere;
+}
+
+.welcome-preview-age {
+  color: var(--accent);
+}
+
+.welcome-preview .avatar-ring {
+  box-shadow:
+    0 0 0 2px var(--sunken),
+    0 0 0 4px var(--child);
+}
+
+.welcome-fields {
+  display: grid;
+  gap: var(--s-4);
+}
+
+.welcome-address {
+  padding: 12px 14px;
+  background: var(--sunken);
+  border-radius: var(--r-control);
+  font-weight: 650;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.welcome-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0 var(--s-2);
+  max-width: 400px;
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+  text-align: center;
+}
+
+.welcome-foot-email {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.welcome-foot-error {
+  flex: 1 1 100%;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+/* ---------- Større skjermer: skjemaet på et eget ark ---------- */
+
+@media (min-width: 640px) {
+  .login-column {
+    max-width: 440px;
+  }
+
+  .login-card {
+    padding: var(--s-6);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r-sheet);
+  }
+
+  .login-sample {
+    border-top: 0;
+    padding-top: 0;
+  }
+}
