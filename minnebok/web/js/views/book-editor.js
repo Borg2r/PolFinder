@@ -1,21 +1,97 @@
-// PLASSHOLDER: den som bygger denne skjermen bytter ut innholdet i fila.
-// app.js trenger bare eksporten BookEditorView, som får { params, query, path }.
-// Skjermen vises uten skallet rundt (ingen meny), så den må ha sin egen vei ut.
+// Bokredigereren (/bok/:id): her blir forslaget til familiens egen bok.
+//
+// Skjermen henter boka og året den bygger på, og gir resten til editoren i
+// js/book/editor/: én kontroller (controller.js) med to ansikter – mobil (phone.js) og
+// stor skjerm (desktop.js). Den som bare kan se, får den samme visningen uten noe å
+// endre med: bla i boka og skriv den ut.
+//
+// Skjermen vises uten appens meny (layout 'bare'), så den har sin egen vei tilbake.
 
+import { errorMessage, api } from '../api.js';
+import { useBook } from '../book/book-data.js';
+import { readOnlySession, useEditor } from '../book/editor/controller.js';
+import { replaceQuestion } from '../book/editor/chrome.js';
+import { DesktopEditor } from '../book/editor/desktop.js';
+import { PhoneEditor } from '../book/editor/phone.js';
+import { EditorSession } from '../book/editor/session.js';
 import { Button } from '../components/button.js';
-import { EmptyState } from '../components/feedback.js';
-import { Page } from '../components/page.js';
-import { html } from '../lib/ui.js';
+import { EmptyState, Spinner } from '../components/feedback.js';
+import { confirm, toast } from '../components/overlays.js';
+import { useMediaQuery } from '../lib/hooks.js';
+import { html, useEffect, useMemo } from '../lib/ui.js';
+import { canEdit, useStore } from '../store.js';
 
-export function BookEditorView() {
+/** Fra denne bredden får editoren tre felt: sidelista, oppslaget og verktøyene. */
+const DESKTOP = '(min-width: 960px)';
+
+function Editor({ book, ctx, familyId, userId, editable, desktop, initialIndex }) {
+  const session = useMemo(
+    () =>
+      editable
+        ? new EditorSession({
+            api,
+            familyId,
+            book,
+            userId,
+            askReplace: async (info) => ((await confirm(replaceQuestion(info))) ? 'mine' : 'theirs'),
+          })
+        : readOnlySession(book.doc),
+    [],
+  );
+  useEffect(() => {
+    if (session.getState().restored) toast('Endringer som ikke var lagret sist, er hentet fram igjen.');
+    return () => session.dispose?.();
+  }, []);
+
+  const ed = useEditor({ session, ctx, readOnly: !editable, initialIndex, desktop, familyId, bookId: book.id });
+  return desktop ? html`<${DesktopEditor} ed=${ed} />` : html`<${PhoneEditor} ed=${ed} />`;
+}
+
+export function BookEditorView({ params, query }) {
+  const familyId = useStore((state) => state.familyId);
+  const userId = useStore((state) => state.user?.id ?? null);
+  useStore((state) => state.role);
+  const editable = canEdit();
+  const desktop = useMediaQuery(DESKTOP);
+  const { status, book, ctx, error, reload } = useBook(familyId, params.id);
+
+  if (status === 'error' && (!book || !ctx)) {
+    const missing = error?.status === 404;
+    return html`
+      <div class="ed-state">
+        <${EmptyState}
+          icon=${missing ? 'book' : 'wifi-off'}
+          title=${missing ? 'Fant ikke boka' : 'Fikk ikke hentet boka'}
+          text=${missing ? 'Den kan være slettet, eller lenken er feil.' : errorMessage(error)}
+          action=${missing
+            ? html`<${Button} href="/boker" icon="arrow-left">Til bøkene<//>`
+            : html`<${Button} variant="primary" icon="refresh" onClick=${reload}>Prøv igjen<//>`}
+        />
+      </div>
+    `;
+  }
+  if (!book || !ctx) {
+    return html`
+      <div class="ed-state" role="status" aria-label="Henter boka">
+        <${Spinner} size=${28} />
+        <p class="ed-state-text">Henter boka …</p>
+      </div>
+    `;
+  }
+
+  const side = Number.parseInt(query?.side, 10);
+  const initialIndex = Number.isInteger(side) && side > 0 ? side - 1 : 0;
+  // Ny nøkkel = ny økt: bytter man fra å kunne se til å kunne redigere, starter editoren på nytt.
   return html`
-    <${Page} title="Bok">
-      <${EmptyState}
-        icon="layout-template"
-        title="Kommer snart"
-        text="Her redigerer du sidene i boka."
-        action=${html`<${Button} href="/" icon="arrow-left">Til tidslinja<//>`}
-      />
-    <//>
+    <${Editor}
+      key=${`${book.id}|${editable ? 'edit' : 'view'}`}
+      book=${book}
+      ctx=${ctx}
+      familyId=${familyId}
+      userId=${userId}
+      editable=${editable}
+      desktop=${desktop}
+      initialIndex=${initialIndex}
+    />
   `;
 }

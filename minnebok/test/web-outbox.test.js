@@ -599,3 +599,22 @@ test('lista er den samme til noe endrer seg, og lytterne kan melde seg av', asyn
   assert.equal(calls, seen);
   assert.deepEqual(VARIANTS, ['thumb', 'medium', 'full']);
 });
+
+test('en forhåndsvisning skjemaet alt har laget, vises fra første øyeblikk og ryddes av køen', async () => {
+  const revoked = [];
+  const previews = { create: () => 'blob:test/laget-av-koen', revoke: (url) => revoked.push(url) };
+  const { outbox, api, timers } = rig({ deps: { previews } });
+  api.decide = () => NETWORK();
+  const entry = quote({ type: 'photo', text: '' });
+  const adding = outbox.add({ familyId: FAMILY, userId: KARI, entry, media: [{ ...photo('m1'), previewUrl: 'blob:test/fra-skjemaet' }] });
+  // Før noe er skrevet til lageret: kortet har bildet sitt, og spør ikke tjeneren.
+  assert.equal(outbox.list()[0].entry.media[0].previewUrl, 'blob:test/fra-skjemaet');
+  await adding;
+  await outbox.flush();
+  assert.equal(outbox.list()[0].entry.media[0].previewUrl, 'blob:test/fra-skjemaet', 'køen lager ikke en ny når den har en');
+
+  api.decide = null;
+  await outbox.kick();
+  await timers.run((timer) => timer.ms === 10_000);
+  assert.deepEqual(revoked, ['blob:test/fra-skjemaet']);
+});

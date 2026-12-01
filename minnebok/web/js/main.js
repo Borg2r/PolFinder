@@ -2,6 +2,7 @@
 // vis det vi husker fra sist med en gang, og spør tjeneren etterpå.
 
 import { App } from './app.js';
+import { startOutbox } from './capture/pending.js';
 import { html, render } from './lib/ui.js';
 import { watchKeyboard } from './lib/viewport.js';
 import { loadSession, restoreSnapshot, watchConnection } from './store.js';
@@ -16,6 +17,8 @@ root.textContent = '';
 render(html`<${App} />`, root);
 
 loadSession();
+// Det som ble skrevet ned uten nett (eller før appen ble lukket), sendes nå.
+startOutbox();
 
 // Tjenestearbeideren lagrer appens egne filer, så den åpner uten nett. Registreres
 // etter at siden er ferdig lastet: den skal ikke konkurrere med første visning.

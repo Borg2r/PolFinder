@@ -1,0 +1,653 @@
+/* Boksidene: det som blir trykket. Én side tegnes likt i miniatyr, i editoren og på
+   papir (se js/book/page-view.js): den legges ut 1600 px bred – 1em = 1/100 sidebredde –
+   og skaleres med transform. Alt inni siden måles derfor i em.
+
+   Reglene for trykk (CONTRACT-frontend §7, målt i Chromium) gjelder alt her:
+   ingen filter, backdrop-filter, 3D-transformer, tekstskygge eller uskarpe skygger på
+   sidene – de gjør PDF-en til bilder. Ingen gjennomsiktighet over bilder og ingen
+   gradienter. Sidene følger aldri appens lyse/mørke drakt: et tema er et tema. */
+
+/* ---------- Temaene ---------- */
+
+.mb-frame {
+  /* Lys og luftig: hvitt papir, rolig serif, bilder uten ramme. */
+  --mb-paper: #ffffff;
+  --mb-ink: #22252a;
+  --mb-muted: #6b7078;
+  --mb-accent: #b4532a;
+  --mb-rule: #d9dce1;
+
+  --mb-display-family: 'Fraunces', Georgia, serif;
+  --mb-display-wght: 600;
+  --mb-display-fvs: 'opsz' 72, 'SOFT' 0, 'WONK' 0;
+  --mb-display-track: -0.018em;
+
+  --mb-quote-family: 'Fraunces', Georgia, serif;
+  --mb-quote-style: italic;
+  --mb-quote-wght: 400;
+  --mb-quote-fvs: 'opsz' 36, 'SOFT' 0, 'WONK' 0;
+  --mb-quote-track: -0.008em;
+
+  --mb-body-family: 'Figtree', 'Helvetica Neue', Arial, sans-serif;
+  --mb-body-wght: 400;
+
+  --mb-meta-family: 'Figtree', 'Helvetica Neue', Arial, sans-serif;
+  --mb-meta-wght: 600;
+  --mb-meta-case: uppercase;
+  --mb-meta-track: 0.06em;
+
+  /* Håndskrift er liten av natur: Caveat-roller ganges opp med denne. */
+  --mb-hand: 1;
+  --mb-frame-w: 0em;
+  --mb-frame-c: transparent;
+  --mb-outline-w: 0em;
+  --mb-radius: 0em;
+  /* Anførselsmerket over sitater: barnets farge, lyst (blandet med papiret, ikke gjennomsiktig). */
+  --mb-mark-mix: 35%;
+  --mb-rule-style: solid;
+  --mb-rule-w: 0.12em;
+  --mb-child: var(--mb-accent);
+}
+
+.mb-frame[data-theme='varm'] {
+  /* Varm og håndskrevet: kremfarget papir, håndskrift og bilder med hvit kant. */
+  --mb-paper: #faf4e8;
+  --mb-ink: #3a2e28;
+  --mb-muted: #8a7a6b;
+  --mb-accent: #c2573a;
+  --mb-rule: #e4d9c5;
+
+  --mb-display-wght: 700;
+  --mb-display-fvs: 'opsz' 72, 'SOFT' 100, 'WONK' 0;
+  --mb-display-track: -0.012em;
+
+  --mb-quote-family: 'Caveat', 'Segoe Print', cursive;
+  --mb-quote-style: normal;
+  --mb-quote-wght: 600;
+  --mb-quote-fvs: normal;
+  --mb-quote-track: 0;
+
+  --mb-body-family: 'Caveat', 'Segoe Print', cursive;
+  --mb-body-wght: 500;
+
+  --mb-meta-wght: 500;
+  --mb-meta-case: none;
+  --mb-meta-track: 0.01em;
+
+  --mb-hand: 1.25;
+  --mb-frame-w: 0.7em;
+  --mb-frame-c: #ffffff;
+  --mb-outline-w: 0.08em;
+  --mb-radius: 0.5em;
+  --mb-mark-mix: 100%;
+  --mb-rule-style: dashed;
+  --mb-rule-w: 0.15em;
+}
+
+.mb-frame[data-theme='natt'] {
+  /* Mørk galleri: mørke sider som lar bildene lyse. Barnas farger brukes ikke her. */
+  --mb-paper: #1b1d22;
+  --mb-ink: #f2eee6;
+  --mb-muted: #a9adb5;
+  --mb-accent: #e2b257;
+  --mb-rule: #3a3e46;
+
+  --mb-display-wght: 500;
+  --mb-display-fvs: 'opsz' 72, 'SOFT' 0, 'WONK' 0;
+  --mb-display-track: -0.01em;
+
+  --mb-quote-wght: 300;
+
+  --mb-meta-track: 0.08em;
+
+  --mb-mark-mix: 55%;
+  --mb-rule-w: 0.1em;
+  --mb-child: var(--mb-accent);
+}
+
+/* Barnets farge (samme kilde som appen: tokens.css). Bare pynt, aldri tekst. */
+.mb-frame [data-child='c1'] { --mb-child: var(--child-c1); }
+.mb-frame [data-child='c2'] { --mb-child: var(--child-c2); }
+.mb-frame [data-child='c3'] { --mb-child: var(--child-c3); }
+.mb-frame [data-child='c4'] { --mb-child: var(--child-c4); }
+.mb-frame [data-child='c5'] { --mb-child: var(--child-c5); }
+.mb-frame [data-child='c6'] { --mb-child: var(--child-c6); }
+.mb-frame [data-child='c7'] { --mb-child: var(--child-c7); }
+.mb-frame [data-child='c8'] { --mb-child: var(--child-c8); }
+.mb-frame[data-theme='natt'] [data-child] { --mb-child: var(--mb-accent); }
+
+/* ---------- Ramme og side ---------- */
+
+.mb-frame {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  contain: strict;
+  background: var(--mb-paper);
+  color: var(--mb-ink);
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+
+.mb-page {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1600px;
+  height: 1600px;
+  margin: 0;
+  font-size: 16px;
+  transform-origin: 0 0;
+  transform: scale(var(--mb-scale));
+  color: var(--mb-ink);
+  font-family: var(--mb-body-family);
+  font-weight: var(--mb-body-wght);
+  line-height: 1.3;
+  text-align: start;
+  text-size-adjust: none;
+  -webkit-text-size-adjust: none;
+  /* Optisk størrelse og vekt settes eksplisitt per rolle: automatisk optisk størrelse
+     ville gitt andre bokstavbredder i hver zoom, og dermed andre linjeskift. */
+  font-optical-sizing: none;
+  font-kerning: normal;
+  font-synthesis: none;
+  text-rendering: geometricPrecision;
+  hyphens: manual;
+  overflow-wrap: break-word;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+  -webkit-font-smoothing: antialiased;
+}
+
+.mb-frame[data-format='a4l'] > .mb-page { height: 1131.313px; }
+.mb-frame[data-format='a4p'] > .mb-page { height: 2262.857px; }
+
+/* Utskrift: arket kan være større enn siden (utfall); siden ligger da 3 mm inn. */
+.mb-frame[data-mode='print'] > .mb-page {
+  left: var(--mb-inset-screen, 0);
+  top: var(--mb-inset-screen, 0);
+}
+
+.mb-page p {
+  margin: 0;
+}
+
+.mb-slot {
+  position: absolute;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+/* ---------- Bilder ---------- */
+
+.mb-photo {
+  display: flex;
+  flex-direction: column;
+}
+
+.mb-photo__box {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: hidden;
+  border: var(--mb-frame-w) solid var(--mb-frame-c);
+  border-radius: var(--mb-radius);
+  outline: var(--mb-outline-w) solid var(--mb-rule);
+  outline-offset: 0;
+  background: var(--mb-frame-c);
+}
+
+.mb-photo[data-box='page'] .mb-photo__box {
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+}
+
+.mb-photo__img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* Stripa under et bilde: bildetekst og hvem/når. Like høy for bilder på samme linje. */
+.mb-cap {
+  flex: none;
+  padding-top: 0.75em;
+  font-size: calc(1em * var(--mb-ts));
+}
+
+.mb-cap[data-empty] {
+  padding-top: 0;
+}
+
+.mb-cap__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  font-family: var(--mb-body-family);
+  font-weight: var(--mb-body-wght);
+  font-size: calc(1.5em * var(--mb-hand));
+  line-height: 1.3;
+  color: var(--mb-ink);
+  text-wrap: pretty;
+}
+
+.mb-frame[data-theme='varm'] .mb-cap__text {
+  line-height: 1.12;
+}
+
+.mb-cap__text + .mb-meta {
+  margin-top: 0.35em;
+}
+
+/* Barnesiden, baksiden: bildet er et portrett, ikke et minne – ingen bildetekst. */
+.mb-page[data-template='child'] .mb-cap,
+.mb-page[data-template='back'] .mb-cap {
+  display: none;
+}
+
+/* ---------- Hvem og når ---------- */
+
+.mb-meta {
+  overflow: hidden;
+  font-family: var(--mb-meta-family);
+  font-weight: var(--mb-meta-wght);
+  font-size: 1.25em;
+  line-height: 1.3;
+  letter-spacing: var(--mb-meta-track);
+  text-transform: var(--mb-meta-case);
+  color: var(--mb-muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mb-cap > .mb-meta {
+  font-size: 1.15em;
+}
+
+/* ---------- Tekstplasser: sitater og milepæler ---------- */
+
+.mb-text,
+.mb-label {
+  display: flex;
+  overflow: hidden;
+  padding: 1.5em;
+}
+
+/* Auto-marger sentrerer uten å sende overløp opp over kanten, så det kan måles. */
+.mb-text__inner,
+.mb-label__inner {
+  position: relative;
+  width: 100%;
+  margin: auto 0;
+  text-align: center;
+}
+
+.mb-text__main,
+.mb-label__text {
+  font-size: calc(var(--mb-fs, 2) * var(--mb-ts) * 1em);
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.mb-text[data-type='quote'] .mb-text__main {
+  font-family: var(--mb-quote-family);
+  font-style: var(--mb-quote-style);
+  font-weight: var(--mb-quote-wght);
+  font-variation-settings: var(--mb-quote-fvs);
+  font-size: calc(var(--mb-fs, 2) * var(--mb-ts) * var(--mb-hand) * 1em);
+  letter-spacing: var(--mb-quote-track);
+}
+
+.mb-text[data-type='milestone'] .mb-text__main {
+  font-family: var(--mb-display-family);
+  font-weight: var(--mb-display-wght);
+  font-variation-settings: var(--mb-display-fvs);
+  letter-spacing: var(--mb-display-track);
+}
+
+/* En bildetekst som er hentet inn i en tekstplass. */
+.mb-text[data-type='photo'] .mb-text__main {
+  font-family: var(--mb-body-family);
+  font-weight: var(--mb-body-wght);
+  font-size: calc(var(--mb-fs, 2) * var(--mb-ts) * var(--mb-hand) * 1em);
+}
+
+.mb-text[data-size='xl'] .mb-text__main { line-height: 1.18; text-wrap: balance; }
+.mb-text[data-size='l'] .mb-text__main { line-height: 1.22; text-wrap: balance; }
+.mb-text[data-size='m'] .mb-text__main { line-height: 1.25; text-wrap: balance; }
+.mb-text[data-size='row'] .mb-text__main { line-height: 1.25; text-wrap: pretty; }
+
+.mb-frame[data-theme='varm'] .mb-text[data-type='quote'] .mb-text__main {
+  line-height: 1.04;
+}
+
+.mb-text__note {
+  margin-top: 2em;
+  font-family: var(--mb-body-family);
+  font-weight: var(--mb-body-wght);
+  font-size: calc(clamp(1.5, var(--mb-fs, 2) * 0.4, 2.1) * var(--mb-ts) * var(--mb-hand) * 1em);
+  line-height: 1.35;
+  color: var(--mb-muted);
+  text-wrap: balance;
+}
+
+.mb-frame[data-theme='varm'] .mb-text__note {
+  line-height: 1.12;
+}
+
+.mb-text .mb-meta {
+  margin-top: 1.6em;
+  font-size: calc(1.25em * var(--mb-ts));
+}
+
+/* Hårstreken over hvem/når: en kort strek i temaets stil. */
+.mb-text:not([data-size='row']) .mb-meta::before {
+  content: '';
+  display: block;
+  width: 2.4em;
+  margin: 0 auto 1.1em;
+  border-top: calc(var(--mb-rule-w) / 1.25) var(--mb-rule-style) var(--mb-rule);
+}
+
+.mb-frame[data-theme='varm'] .mb-text:not([data-size='row']) .mb-meta::before {
+  border-top-color: var(--mb-child);
+}
+
+.mb-frame[data-theme='natt'] .mb-text:not([data-size='row']) .mb-meta::before {
+  border-top-color: var(--mb-accent);
+}
+
+/* I bilde + tekst står teksten mot venstre, som en bildetekst i stort. */
+.mb-page[data-template^='pt-'] .mb-text__inner {
+  text-align: start;
+}
+
+.mb-page[data-template^='pt-'] .mb-text .mb-meta::before {
+  margin-inline: 0;
+}
+
+.mb-page[data-template^='pt-'] .mb-text__main,
+.mb-page[data-template^='pt-'] .mb-text__note {
+  text-wrap: pretty;
+}
+
+/* Anførselsmerket: et stille merke over sitatet i barnets farge. Målene inni er i
+   merkets egen em (= skriftstørrelsen det har fått). */
+.mb-text[data-type='quote']:not([data-size='row']) .mb-text__inner::before {
+  content: '\201C';
+  display: block;
+  height: 0.42em;
+  margin-bottom: 0.04em;
+  overflow: visible;
+  font-family: 'Fraunces', Georgia, serif;
+  font-style: normal;
+  font-weight: 700;
+  font-variation-settings: 'opsz' 144, 'SOFT' 0, 'WONK' 0;
+  font-size: calc(var(--mb-fs, 2) * var(--mb-ts) * 2.2em);
+  line-height: 0.9;
+  color: color-mix(in srgb, var(--mb-child) var(--mb-mark-mix), var(--mb-paper));
+}
+
+.mb-frame[data-theme='varm'] .mb-text[data-type='quote']:not([data-size='row']) .mb-text__inner::before {
+  font-weight: 800;
+  font-variation-settings: 'opsz' 144, 'SOFT' 100, 'WONK' 0;
+}
+
+/* Milepæl: et lite segl over teksten – ring med en prikk, i temaets aksent. */
+.mb-text[data-type='milestone']:not([data-size='row']) .mb-text__inner::before {
+  content: '';
+  display: block;
+  box-sizing: border-box;
+  width: calc(var(--mb-fs, 2) * var(--mb-ts) * 0.5em);
+  height: calc(var(--mb-fs, 2) * var(--mb-ts) * 0.5em);
+  margin: 0 auto calc(var(--mb-fs, 2) * var(--mb-ts) * 0.32em);
+  padding: calc(var(--mb-fs, 2) * var(--mb-ts) * 0.07em);
+  border: calc(var(--mb-fs, 2) * var(--mb-ts) * 0.045em) solid var(--mb-accent);
+  border-radius: 50%;
+  background: var(--mb-accent);
+  background-clip: content-box;
+}
+
+.mb-page[data-template^='pt-'] .mb-text__inner::before {
+  margin-inline: 0;
+}
+
+/* Sitatsamlinger: en kort strek mellom sitatene. */
+.mb-page[data-template='t2'] .mb-text:not([data-top])::after,
+.mb-page[data-template='t3'] .mb-text:not([data-top])::after,
+.mb-page[data-template='t4'] .mb-text:not([data-top])::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 4em;
+  margin-left: -2em;
+  border-top: var(--mb-rule-w) var(--mb-rule-style) var(--mb-rule);
+}
+
+.mb-frame[data-format='a4l'] .mb-page[data-template='t2'] .mb-text:not([data-left])::after,
+.mb-frame[data-format='a4l'] .mb-page[data-template='t3'] .mb-text:not([data-left])::after {
+  top: 50%;
+  left: 0;
+  width: 0;
+  height: 4em;
+  margin: -2em 0 0;
+  border-top: 0;
+  border-left: var(--mb-rule-w) var(--mb-rule-style) var(--mb-rule);
+}
+
+/* ---------- Milepælslista ---------- */
+
+.mb-text[data-size='row'] {
+  padding-block: 0.6em;
+  border-top: var(--mb-rule-w) var(--mb-rule-style) var(--mb-rule);
+}
+
+.mb-row {
+  display: grid;
+  grid-template-columns: 9em minmax(0, 1fr) auto;
+  column-gap: 2.4em;
+  align-items: baseline;
+  text-align: start;
+}
+
+.mb-row__date,
+.mb-row__who {
+  font-family: var(--mb-meta-family);
+  font-weight: var(--mb-meta-wght);
+  font-size: calc(1.25em * var(--mb-ts));
+  letter-spacing: var(--mb-meta-track);
+  text-transform: var(--mb-meta-case);
+  color: var(--mb-muted);
+  white-space: nowrap;
+}
+
+.mb-row__date {
+  color: var(--mb-accent);
+}
+
+.mb-row__who {
+  text-align: end;
+}
+
+/* ---------- Etiketter: titler og undertitler ---------- */
+
+.mb-label[data-role='title'] .mb-label__text {
+  font-family: var(--mb-display-family);
+  font-weight: var(--mb-display-wght);
+  font-variation-settings: var(--mb-display-fvs);
+  letter-spacing: var(--mb-display-track);
+  line-height: 1.05;
+  text-wrap: balance;
+}
+
+/* Undertitlene står i smale plasser: mindre luft over og under, så de får plass. */
+.mb-label[data-role='subtitle'] {
+  padding-block: 0.5em;
+}
+
+.mb-label[data-role='subtitle'] .mb-label__text {
+  font-family: var(--mb-meta-family);
+  font-weight: var(--mb-meta-wght);
+  letter-spacing: 0.14em;
+  text-transform: var(--mb-meta-case);
+  line-height: 1.2;
+  color: var(--mb-muted);
+  text-wrap: balance;
+}
+
+.mb-frame[data-theme='varm'] .mb-label[data-role='subtitle'] .mb-label__text {
+  font-family: var(--mb-body-family);
+  font-weight: 600;
+  font-size: calc(var(--mb-fs, 2) * var(--mb-ts) * var(--mb-hand) * 1em);
+  letter-spacing: 0;
+  line-height: 1.05;
+  color: var(--mb-ink);
+}
+
+/* Forsiden: tittel og navn under et utfallende bilde. */
+.mb-page[data-template='cover'] .mb-label[data-role='subtitle'] .mb-label__text,
+.mb-frame[data-theme='varm'] .mb-page[data-template='cover'] .mb-label[data-role='subtitle'] .mb-label__text {
+  color: var(--mb-accent);
+}
+
+/* Skillesider: tittelen alene, med en strek under. */
+.mb-page[data-template='section'] .mb-label[data-role='title'] .mb-label__inner::after {
+  content: '';
+  display: block;
+  width: 6em;
+  margin: 2.6em auto 0;
+  border-top: calc(var(--mb-rule-w) * 1.5) solid var(--mb-accent);
+}
+
+.mb-frame[data-theme='varm'] .mb-page[data-template='section'] .mb-label[data-role='title'] .mb-label__inner::after {
+  display: none;
+}
+
+.mb-frame[data-theme='varm'] .mb-page[data-template='section'] .mb-label[data-role='title'] .mb-label__text {
+  text-decoration-line: underline;
+  text-decoration-style: dashed;
+  text-decoration-color: var(--mb-accent);
+  text-decoration-thickness: 0.035em;
+  text-underline-offset: 0.2em;
+}
+
+.mb-frame[data-theme='natt'] .mb-page[data-template='section'] .mb-label[data-role='title'] .mb-label__text {
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+  /* Sperringen gir luft etter siste bokstav også; like mye foran holder teksten midt på
+     (en negativ marg ville blitt målt som overløp). */
+  padding-left: 0.2em;
+}
+
+/* Barnesiden: navnet stort, alderen under. */
+.mb-page[data-template='child'] .mb-label[data-role='subtitle'] .mb-label__text {
+  color: var(--mb-accent);
+}
+
+/* Milepælslista: tittelen står til venstre over radene. */
+.mb-page[data-template^='list-'] .mb-label__inner {
+  margin-top: auto;
+  margin-bottom: 0;
+  text-align: start;
+}
+
+/* Baksiden: bare året, stille og sperret. */
+.mb-page[data-template='back'] .mb-label[data-role='subtitle'] .mb-label__text {
+  letter-spacing: 0.3em;
+  padding-left: 0.3em;
+}
+
+/* ---------- Mens teksten måles, og når den ikke får plass ---------- */
+
+/* Før skriftene er lastet, er størrelsen ukjent: vis heller ingenting enn feil størrelse. */
+.mb-slot[data-fit='pending'] > .mb-text__inner,
+.mb-slot[data-fit='pending'] > .mb-label__inner {
+  visibility: hidden;
+}
+
+.mb-slot[data-fit='overflow'] .mb-text__main,
+.mb-slot[data-fit='overflow'] .mb-label__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--mb-lines, 3);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- I editoren (ikke på papir) ---------- */
+
+/* Valgt plass, tastaturfokus og plassholdere har appens egne farger, og er like store på
+   skjermen uansett hvor mye siden er skalert ned. */
+.mb-frame[data-mode='edit'] .mb-slot[role='button'] {
+  cursor: pointer;
+}
+
+.mb-frame[data-mode='edit'] .mb-slot:focus {
+  outline: none;
+}
+
+.mb-frame[data-mode='edit'] .mb-slot:focus-visible {
+  outline: calc(2px / var(--mb-scale)) solid var(--focus);
+  outline-offset: calc(-2px / var(--mb-scale));
+}
+
+.mb-frame[data-mode='edit'] .mb-slot[data-selected] {
+  outline: calc(3px / var(--mb-scale)) solid var(--accent);
+  outline-offset: calc(-3px / var(--mb-scale));
+  z-index: 1;
+}
+
+.mb-frame[data-mode='edit'] .mb-slot[data-fit='overflow'] {
+  box-shadow: inset 0 0 0 calc(2px / var(--mb-scale)) var(--warn);
+}
+
+.mb-ph {
+  display: grid;
+  place-items: center;
+  padding: calc(6px / var(--mb-scale));
+  border: calc(1.5px / var(--mb-scale)) dashed color-mix(in srgb, var(--mb-ink) 30%, var(--mb-paper));
+  border-radius: calc(6px / var(--mb-scale));
+  background: color-mix(in srgb, var(--mb-ink) 4%, var(--mb-paper));
+  color: color-mix(in srgb, var(--mb-ink) 55%, var(--mb-paper));
+  font-family: var(--font-ui);
+  text-align: center;
+}
+
+.mb-ph[data-kind='label'] {
+  border-style: dotted;
+  background: transparent;
+}
+
+.mb-ph[data-state='stale'] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.mb-ph__label {
+  font-size: calc(13px / var(--mb-scale));
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+/* ---------- Side som fyller forelderen ---------- */
+
+.mb-fluid {
+  width: 100%;
+  min-width: 0;
+}
+
+.mb-fluid-contain {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}

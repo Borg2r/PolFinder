@@ -1,0 +1,547 @@
+/* Bøkene: hylla med fotobøker, forklaringen når den er tom, og veiviseren for en ny bok.
+   Forsidene og sidene selv tegnes av book.css – her er bare rammen rundt. */
+
+/* ---------- Hylla ---------- */
+
+.bk-shelf {
+  display: grid;
+  gap: var(--s-3);
+}
+
+@media (min-width: 900px) {
+  .bk-shelf {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s-4);
+  }
+}
+
+/* Et kort per bok: forsiden som en liten bok til venstre, det viktigste til høyre. */
+.bk-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s-4);
+  align-items: start;
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+}
+
+.bk-card-link {
+  display: block;
+  border-radius: var(--r-control);
+  color: inherit;
+}
+
+.bk-card-body {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bk-card-title {
+  font-size: var(--fs-20);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.bk-card:has(.bk-card-menu) .bk-card-title {
+  padding-right: 36px;
+}
+
+.bk-card-meta {
+  margin-top: var(--s-1);
+  font-size: var(--fs-15);
+  color: var(--ink-2);
+}
+
+.bk-card-changed {
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+}
+
+.bk-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1) var(--s-2);
+  margin-top: var(--s-3);
+}
+
+.bk-card-menu {
+  position: absolute;
+  top: var(--s-2);
+  right: var(--s-2);
+}
+
+@media (min-width: 900px) {
+  .bk-card {
+    padding: var(--s-5);
+    gap: var(--s-5);
+  }
+
+  .bk-card-title {
+    font-size: var(--fs-24);
+  }
+}
+
+/* Forsiden som en bok: står i en kvadratisk hylleplass med bunnen ned. */
+.bk-cover {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-start;
+}
+
+.bk-cover-book {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: 2px 4px 4px 2px;
+  background: var(--photo-empty);
+  box-shadow: var(--shadow-print);
+  transition: translate var(--t-micro) var(--ease), box-shadow var(--t-micro) var(--ease);
+}
+
+/* Ryggen: en tynn skygge langs venstre kant. Bare på skjermen. */
+.bk-cover-book::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: rgb(0 0 0 / 0.1);
+  pointer-events: none;
+}
+
+.bk-cover-blank {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.bk-card-link:hover .bk-cover-book {
+  translate: 0 -3px;
+  box-shadow: var(--shadow-float);
+}
+
+/* ---------- Når hylla er tom ---------- */
+
+.bk-intro {
+  display: grid;
+  gap: var(--s-5);
+  padding: var(--s-5);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+}
+
+.bk-intro-head {
+  display: grid;
+  gap: var(--s-2);
+  max-width: 52ch;
+}
+
+.bk-intro-mark {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: var(--s-2);
+  border-radius: var(--r-full);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.bk-intro-title {
+  font-size: var(--fs-24);
+}
+
+.bk-intro-text {
+  color: var(--ink-2);
+}
+
+.bk-steps {
+  display: grid;
+  gap: var(--s-4);
+  counter-reset: none;
+}
+
+.bk-step {
+  display: grid;
+  grid-template-columns: 40px 1fr;
+  gap: var(--s-3);
+  align-items: start;
+}
+
+.bk-step-icon {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-full);
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.bk-step-body {
+  display: grid;
+  gap: 2px;
+  padding-top: 2px;
+}
+
+.bk-step-title {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-2);
+  font-weight: 700;
+}
+
+.bk-step-n {
+  font-family: var(--font-hand);
+  font-size: 1.35em;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--accent);
+}
+
+.bk-step-text {
+  font-size: var(--fs-15);
+  color: var(--ink-2);
+}
+
+@media (min-width: 900px) {
+  .bk-intro {
+    padding: var(--s-6);
+  }
+
+  .bk-intro-title {
+    font-size: var(--fs-30);
+  }
+
+  .bk-steps {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--s-5);
+  }
+
+  .bk-step {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---------- Veiviseren ---------- */
+
+.bk-wiz {
+  display: grid;
+  gap: var(--s-6);
+}
+
+@media (min-width: 960px) {
+  .bk-wiz {
+    grid-template-columns: minmax(0, 1fr) 460px;
+    align-items: start;
+    gap: var(--s-7);
+  }
+
+  .bk-wiz-aside {
+    position: sticky;
+    top: calc(var(--top-h) + var(--s-4));
+  }
+}
+
+.bk-wiz-form {
+  display: grid;
+  gap: var(--s-6);
+  min-width: 0;
+}
+
+.bk-wiz-step {
+  display: grid;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+.bk-wiz-title {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-20);
+}
+
+.bk-wiz-n {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-full);
+  background: var(--sunken);
+  font-family: var(--font-ui);
+  font-size: var(--fs-13);
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+.bk-wiz-hint {
+  margin-top: -4px;
+  font-size: var(--fs-15);
+  color: var(--ink-2);
+}
+
+/* Et valg: et kort med en skjult radioknapp. Valgt = teglkant og hake. */
+.bk-opt {
+  position: relative;
+  display: grid;
+  gap: var(--s-2);
+  align-content: start;
+  min-width: 0;
+  min-height: 44px;
+  padding: var(--s-3);
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+  cursor: pointer;
+  transition: border-color var(--t-micro) var(--ease), background-color var(--t-micro) var(--ease);
+}
+
+.bk-opt:hover {
+  border-color: var(--line-strong);
+}
+
+.bk-opt.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.bk-opt:has(.bk-opt-input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Radioknappen dekker hele kortet (usynlig): trykk hvor som helst velger, og den kan
+   nås med tastatur og skjermleser som en vanlig radioknapp. */
+.bk-opt-input {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.bk-opt-check {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-full);
+  background: var(--accent);
+  color: var(--on-accent);
+  opacity: 0;
+  scale: 0.6;
+  transition: opacity var(--t-micro) var(--ease), scale var(--t-micro) var(--ease);
+}
+
+.bk-opt.is-selected .bk-opt-check {
+  opacity: 1;
+  scale: 1;
+}
+
+.bk-opt-text {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.bk-opt-name {
+  font-weight: 700;
+  font-size: var(--fs-15);
+  line-height: 1.3;
+}
+
+.bk-opt-hint {
+  font-size: var(--fs-13);
+  line-height: 1.35;
+  color: var(--ink-2);
+}
+
+/* År */
+.bk-years {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.bk-year {
+  gap: 0;
+  min-width: 120px;
+  padding: var(--s-2) 40px var(--s-2) var(--s-3);
+}
+
+.bk-year-n {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-24);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.bk-year-count {
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+}
+
+/* Barn */
+.bk-kids {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+/* Format: forsiden i riktig form over navnet. */
+.bk-formats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-2);
+}
+
+.bk-format {
+  justify-items: center;
+  text-align: center;
+}
+
+.bk-format .bk-cover {
+  justify-content: center;
+}
+
+@media (min-width: 600px) {
+  .bk-formats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* Stil: en ekte side fra boka i hvert tema. */
+.bk-themes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-2);
+}
+
+.bk-theme {
+  justify-items: center;
+  padding: var(--s-2) var(--s-2) var(--s-3);
+}
+
+.bk-theme-page {
+  display: block;
+  box-shadow: var(--shadow-print);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.bk-theme .bk-opt-text {
+  text-align: center;
+}
+
+@media (max-width: 599px) {
+  .bk-theme .bk-opt-hint {
+    display: none;
+  }
+}
+
+/* Lengde */
+.bk-lengths {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-2);
+}
+
+.bk-length-pages {
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+
+.bk-length-n {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-24);
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink);
+}
+
+/* Forhåndsvisningen og knappen */
+.bk-preview {
+  display: grid;
+  gap: var(--s-3);
+  padding: var(--s-4);
+  border-radius: var(--r-card);
+  background: var(--sunken);
+}
+
+.bk-preview-strip {
+  display: flex;
+  gap: var(--s-4);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  padding: 4px 4px var(--s-3);
+  margin: -4px;
+}
+
+.bk-preview-strip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.bk-preview-sum {
+  font-size: var(--fs-15);
+  color: var(--ink-2);
+}
+
+@media (min-width: 960px) {
+  .bk-preview {
+    padding: var(--s-5);
+  }
+
+  .bk-preview-strip {
+    flex-direction: column;
+    align-items: center;
+    overflow: visible;
+  }
+}
+
+/* Et oppslag: to sider kant i kant, med ryggen i midten. */
+.bk-spread {
+  display: flex;
+  flex: none;
+  scroll-snap-align: start;
+  box-shadow: var(--shadow-print);
+}
+
+.bk-spread[data-side='none'],
+.bk-spread[data-side='left'],
+.bk-spread[data-side='right'] {
+  box-shadow: none;
+}
+
+.bk-spread[data-side='none'] > .mb-frame,
+.bk-spread[data-side='left'] > .mb-frame,
+.bk-spread[data-side='right'] > .mb-frame {
+  box-shadow: var(--shadow-print);
+}
+
+.bk-spread-gap {
+  display: block;
+  flex: none;
+}
+
+/* I kortet står forsiden øverst, på linje med tittelen. */
+.bk-card .bk-cover {
+  align-items: flex-start;
+}

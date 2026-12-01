@@ -27,8 +27,8 @@ let started = false;
 
 /**
  * Setter køen i gang og holder den våken: den prøver igjen når nettet kommer tilbake,
- * når appen hentes fram, og når brukeren har logget inn på nytt. Kalles én gang (av
- * CaptureHost, som alltid står i appen).
+ * når appen hentes fram, og når brukeren har logget inn på nytt. Kalles én gang, fra
+ * main.js ved oppstart.
  */
 export function startOutbox() {
   if (started) return;

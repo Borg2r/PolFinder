@@ -16,10 +16,12 @@ import { html, useEffect, useRef } from '../lib/ui.js';
  * @param {string} props.title
  * @param {boolean} props.dirty finnes det noe som går tapt om arket lukkes?
  * @param {boolean} [props.busy] noe lagres: arket kan ikke lukkes nå
- * @param {() => void} props.onClose
+ * @param {(reason?: 'discard') => void} props.onClose kalles uten grunn når arket selv har glidd ut,
+ *   og med 'discard' når brukeren svarte ja til å forkaste – da er arket fortsatt framme.
  * @param {{ title: string, text?: string, confirmLabel?: string, cancelLabel?: string }} [props.discard] spørsmålet som stilles
+ * @param {boolean} [props.hideTitle] tittelen leses opp, men vises ikke
  */
-export function GuardedSheet({ title, kicker, dirty, busy = false, onClose, discard, footer, size, class: className, children }) {
+export function GuardedSheet({ title, kicker, dirty, busy = false, onClose, discard, footer, size, hideTitle = false, class: className, children }) {
   const rootRef = useRef(null);
   const asking = useRef(false);
   const guarded = dirty && !busy;
@@ -36,7 +38,7 @@ export function GuardedSheet({ title, kicker, dirty, busy = false, onClose, disc
       ...discard,
     });
     asking.current = false;
-    if (ok) onClose();
+    if (ok) onClose('discard');
   };
   const askRef = useRef(ask);
   askRef.current = ask;
@@ -58,7 +60,16 @@ export function GuardedSheet({ title, kicker, dirty, busy = false, onClose, disc
   }, [guarded]);
 
   return html`
-    <${Sheet} title=${title} kicker=${kicker} size=${size} dismissible=${!dirty && !busy} onClose=${onClose} footer=${footer} class=${cx('cap-sheet', className)}>
+    <${Sheet}
+      title=${title}
+      kicker=${kicker}
+      size=${size}
+      hideTitle=${hideTitle}
+      dismissible=${!dirty && !busy}
+      onClose=${() => onClose()}
+      footer=${footer}
+      class=${cx('cap-sheet', guarded && 'is-guarded', className)}
+    >
       <div ref=${rootRef} class="cap-guard">
         ${guarded && html`<${IconButton} icon="x" label="Lukk" class="cap-close" onClick=${ask} />`}
         ${children}

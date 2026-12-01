@@ -1,0 +1,652 @@
+/* Tidslinja (tl-) og skjermen for ett minne (ev-, «entry view»). Kortene selv står i
+   components.css; her er det som setter dem sammen til en side. */
+
+/* ---------- Filtrene ---------- */
+
+.tl-filters {
+  display: grid;
+  gap: var(--s-2);
+  margin: calc(var(--s-2) * -1) 0 var(--s-2);
+}
+
+.tl-filter-gap {
+  flex: none;
+  align-self: center;
+  width: 1px;
+  height: 24px;
+  margin-inline: 4px;
+  background: var(--line);
+}
+
+.tl-filter-fav .icon {
+  color: var(--ink-2);
+  transition: color var(--t-micro) var(--ease);
+}
+
+.tl-filter-fav.is-selected .icon {
+  color: var(--gold);
+  fill: currentColor;
+}
+
+.tl-years .menu-list {
+  min-width: 180px;
+}
+
+/* ---------- Det som venter ---------- */
+
+/* En stille linje, ikke et banner: skallet sier alt fra når hele nettet er borte. */
+.tl-waiting {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-2);
+  margin-top: var(--s-4);
+  font-size: var(--fs-15);
+  line-height: 1.4;
+  color: var(--ink-2);
+}
+
+.tl-waiting .icon {
+  flex: none;
+  margin-top: 1px;
+}
+
+.tl-stale {
+  margin-top: var(--s-4);
+}
+
+.tl-pending {
+  margin-top: var(--s-4);
+}
+
+.tl-item {
+  min-width: 0;
+}
+
+/* Et minne tjeneren sa nei til: kortet med en list under som sier hva som er galt. */
+.tl-failed .entry {
+  border-style: solid;
+  border-color: var(--danger);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.tl-failed .entry-photo {
+  padding-inline: 12px;
+  border-bottom: 0;
+}
+
+.tl-failed-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-3);
+  padding: 10px 10px 10px 16px;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger);
+  border-top: 0;
+  border-radius: 0 0 var(--r-card) var(--r-card);
+}
+
+.tl-failed-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--danger);
+}
+
+.tl-failed-text .icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.tl-failed-actions {
+  display: flex;
+  gap: var(--s-1);
+  margin-left: auto;
+}
+
+/* ---------- Månedene ---------- */
+
+.tl-list {
+  display: grid;
+  gap: var(--s-4);
+}
+
+.tl-month:first-child .month-header,
+.tl-filters + .tl-month .month-header {
+  margin-top: var(--s-4);
+}
+
+.tl-sentinel {
+  height: 1px;
+}
+
+.tl-more {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  padding: var(--s-5) 0;
+  font-size: var(--fs-15);
+  color: var(--ink-2);
+}
+
+.tl-more-error {
+  margin-top: var(--s-5);
+}
+
+/* Slutten av boka: en liten avslutning i stedet for at lista bare stopper. */
+.tl-end {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin-top: var(--s-7);
+  font-size: var(--fs-13);
+  font-weight: 650;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+
+.tl-end::before,
+.tl-end::after {
+  content: '';
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--line);
+}
+
+.tl-skeleton-month {
+  display: block;
+  height: 14px;
+  margin: var(--s-4) 0 var(--s-3);
+}
+
+/* ---------- Den aller første gangen ---------- */
+
+.tl-welcome {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+  padding: var(--s-6) var(--s-4) var(--s-5);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  text-align: center;
+}
+
+.tl-welcome-kicker {
+  color: var(--accent);
+}
+
+.tl-welcome-title {
+  font-size: var(--fs-30);
+  text-wrap: balance;
+}
+
+.tl-welcome-text {
+  max-width: 36ch;
+  font-size: var(--fs-17);
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.tl-starters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-2);
+  width: 100%;
+  margin-top: var(--s-4);
+}
+
+.tl-starter {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  padding: 18px 6px 16px;
+  background: var(--paper);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-card);
+  color: var(--ink);
+  transition:
+    border-color var(--t-micro) var(--ease),
+    background-color var(--t-micro) var(--ease),
+    transform var(--t-micro) var(--ease);
+}
+
+.tl-starter:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.tl-starter:active {
+  transform: scale(0.98);
+}
+
+.tl-starter-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 8px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tl-starter:hover .tl-starter-icon {
+  background: var(--surface);
+}
+
+.tl-starter-label {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-20);
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.tl-starter-hint {
+  font-size: var(--fs-13);
+  line-height: 1.3;
+  color: var(--ink-2);
+}
+
+@media (min-width: 900px) {
+  .tl-welcome {
+    padding: var(--s-7) var(--s-6) var(--s-6);
+  }
+
+  .tl-welcome-title {
+    font-size: var(--fs-38);
+  }
+
+  .tl-starters {
+    gap: var(--s-4);
+    max-width: 560px;
+  }
+
+  .tl-starter {
+    padding: 24px 12px 20px;
+  }
+}
+
+/* ---------- Ett minne ---------- */
+
+.ev-memory {
+  display: grid;
+  gap: var(--s-5);
+  min-width: 0;
+}
+
+.ev-quote {
+  position: relative;
+  margin-top: var(--s-4);
+  padding-left: 0.95em;
+  font-size: var(--fs-30);
+  line-height: 1.22;
+  color: var(--ink);
+}
+
+.ev-quote p {
+  white-space: pre-line;
+  text-wrap: pretty;
+}
+
+.ev-quote p::before {
+  content: '«';
+  position: absolute;
+  left: -0.04em;
+  top: -0.1em;
+  font-size: 1.35em;
+  line-height: 1;
+  color: var(--accent);
+}
+
+.ev-quote p::after {
+  content: '»';
+  margin-left: 0.05em;
+  color: var(--accent);
+}
+
+.ev-quote.is-long {
+  font-size: var(--fs-24);
+  line-height: 1.32;
+}
+
+.ev-milestone {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--s-4);
+  margin-top: var(--s-4);
+}
+
+.ev-milestone-text {
+  display: grid;
+  gap: 4px;
+}
+
+.ev-kicker {
+  color: var(--gold-ink);
+}
+
+.ev-title {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-30);
+  font-weight: 600;
+  line-height: var(--lh-display);
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+
+.ev-caption {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-24);
+  font-weight: 500;
+  line-height: 1.3;
+  text-wrap: pretty;
+}
+
+.ev-note {
+  max-width: 60ch;
+  font-size: var(--fs-17);
+  line-height: 1.55;
+  color: var(--ink-2);
+  white-space: pre-line;
+}
+
+/* Bildene: en stripe man sveiper i, ett bilde om gangen. På mobil helt ut til kanten. */
+.ev-gallery {
+  --ev-max-h: min(64vh, 620px);
+  margin: 0 calc(var(--gutter) * -1);
+}
+
+.ev-track {
+  display: flex;
+  align-items: flex-start;
+  overflow-x: auto;
+  overflow-y: hidden;
+  transition: height var(--t-sheet) var(--ease);
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.ev-track::-webkit-scrollbar {
+  display: none;
+}
+
+.ev-slide {
+  flex: 0 0 100%;
+  display: grid;
+  place-items: center;
+  padding: 12px var(--gutter) 18px;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+}
+
+.ev-print {
+  display: block;
+  width: min(100%, calc(var(--ev-max-h) * var(--ratio, 1.333)));
+  border-radius: var(--r-print);
+  cursor: zoom-in;
+}
+
+.ev-print:focus-visible {
+  outline-offset: 4px;
+}
+
+.ev-strip-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+}
+
+.ev-dots {
+  display: flex;
+  gap: 6px;
+}
+
+.ev-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--line-strong);
+  opacity: 0.45;
+  transition:
+    opacity var(--t-micro) var(--ease),
+    transform var(--t-micro) var(--ease);
+}
+
+.ev-dot.is-on {
+  background: var(--accent);
+  opacity: 1;
+  transform: scale(1.15);
+}
+
+/* Hvem, når og hvem som skrev det: under en hårstrek, som kolofonen i en bok. */
+.ev-facts {
+  display: grid;
+  gap: var(--s-3);
+  padding-top: var(--s-5);
+  border-top: 1px solid var(--line);
+}
+
+.ev-who {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3) var(--s-5);
+  margin: 0 0 var(--s-1);
+  padding: 0;
+  list-style: none;
+}
+
+.ev-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ev-person-text {
+  display: grid;
+  line-height: 1.2;
+}
+
+.ev-person-name {
+  font-size: var(--fs-17);
+  font-weight: 650;
+}
+
+.ev-person-age {
+  color: var(--accent);
+}
+
+.ev-date,
+.ev-byline,
+.ev-fav-static {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-15);
+  color: var(--ink-2);
+}
+
+.ev-date {
+  color: var(--ink);
+}
+
+.ev-date .icon,
+.ev-byline .icon {
+  flex: none;
+  color: var(--ink-2);
+}
+
+.ev-fav-static {
+  margin-top: var(--s-5);
+}
+
+.ev-fav-static .icon {
+  color: var(--gold);
+}
+
+.ev-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: var(--s-6);
+}
+
+.ev-fav.is-on .icon {
+  color: var(--gold);
+  fill: currentColor;
+}
+
+.ev-delete {
+  margin-left: auto;
+  color: var(--danger);
+}
+
+.ev-delete:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
+
+.ev-stale {
+  margin-top: var(--s-5);
+}
+
+@media (min-width: 900px) {
+  .ev-gallery {
+    margin-inline: 0;
+  }
+
+  .ev-slide {
+    padding-inline: 4px;
+  }
+
+  .ev-quote {
+    font-size: var(--fs-38);
+  }
+
+  .ev-quote.is-long {
+    font-size: var(--fs-30);
+  }
+
+  .ev-title {
+    font-size: var(--fs-38);
+  }
+}
+
+/* ---------- Full størrelse ---------- */
+
+/* Mørkt rundt bildet i begge drakter: det er bildet som skal synes. */
+.ev-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 150;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: #100d0b;
+  color: #f1e9dd;
+  animation: fade-in var(--t-sheet) var(--ease) both;
+}
+
+.ev-lightbox:focus-visible {
+  outline: none;
+}
+
+.ev-lb-track {
+  display: flex;
+  min-height: 0;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.ev-lb-track::-webkit-scrollbar {
+  display: none;
+}
+
+.ev-lb-slide {
+  position: relative;
+  flex: 0 0 100%;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+}
+
+.ev-lb-img {
+  position: absolute;
+  inset: max(12px, env(safe-area-inset-top, 0px)) 12px 4px;
+  width: calc(100% - 24px);
+  height: calc(100% - max(12px, env(safe-area-inset-top, 0px)) - 4px);
+  object-fit: contain;
+}
+
+/* Fullstørrelsen legger seg over den mellomstore når den er hentet. */
+.ev-lb-full {
+  opacity: 0;
+  transition: opacity var(--t-sheet) ease-out;
+}
+
+.ev-lb-full.is-loaded {
+  opacity: 1;
+}
+
+.ev-lb-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-4);
+  min-height: 64px;
+  padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px));
+}
+
+.ev-lb-count {
+  min-width: 5ch;
+  font-size: var(--fs-15);
+  font-weight: 600;
+  text-align: center;
+}
+
+.ev-lightbox .icon-btn {
+  color: #f1e9dd;
+}
+
+.ev-lightbox .icon-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.12);
+  color: #fff;
+}
+
+.ev-lb-close {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top, 0px));
+  right: 10px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgb(16 13 11 / 0.55);
+  color: #f1e9dd;
+}
+
+.ev-lb-close:hover {
+  background: rgb(255 255 255 / 0.16);
+}
+
+.ev-lb-close:focus-visible,
+.ev-lightbox .icon-btn:focus-visible {
+  outline-color: #f1e9dd;
+}

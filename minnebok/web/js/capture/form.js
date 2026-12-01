@@ -20,6 +20,9 @@ import { html, useEffect, useMemo, useRef, useState } from '../lib/ui.js';
 import { activeChildren, childById, useStore } from '../store.js';
 import { prepareImage } from './image.js';
 import { MILESTONE_GROUPS, milestoneGroupFor } from './milestones.js';
+import { cleanText, stripOuterQuotes } from './text.js';
+
+export { stripOuterQuotes };
 
 /** Tjenerens grense for bilder i ett minne. */
 export const MAX_PHOTOS = 30;
@@ -67,21 +70,7 @@ export const TYPE_OPTIONS = Object.entries(TYPES).map(([value, info]) => ({ valu
 
 // ---------- Små rene hjelpere ----------
 
-function clean(value, singleLine = false) {
-  let text = String(value ?? '').replace(/\r\n?/g, '\n');
-  if (singleLine) text = text.replace(/\s+/g, ' ');
-  return text.trim();
-}
-
-/**
- * Kortet setter selv «…» rundt et sitat. Har brukeren skrevet anførselstegn rundt
- * hele sitatet, tas de bort – ellers blir det dobbelt opp.
- */
-export function stripOuterQuotes(text) {
-  const m = /^[«"“„'’]\s*([\s\S]*?)\s*[»"”'’]$/.exec(text);
-  if (!m || /[«»"“”„]/.test(m[1])) return text;
-  return m[1];
-}
+const clean = cleanText;
 
 /** Datoen et bilde ble tatt – hvis kameraet visste det og klokka ikke var helt på jordet. */
 function photoDay(photo, today) {
@@ -118,7 +107,19 @@ function rememberChildren(familyId, ids) {
  */
 export function useEntryForm({ mode, familyId, type: initialType = 'quote', entry = null, preset = {} }) {
   const today = todayIso();
-  const kids = useStore(() => activeChildren());
+  const active = useStore(() => activeChildren());
+  const everyone = useStore((state) => state.children);
+  // Et arkivert barn som alt står på minnet som endres, må synes – ellers kan det ikke
+  // velges bort, og ChildChips ville sluppet det stille ved neste trykk.
+  const kids = useMemo(() => {
+    if (!entry) return active;
+    const shown = new Set(active.map((child) => child.id));
+    const archived = (entry.childIds ?? [])
+      .filter((id) => !shown.has(id))
+      .map((id) => everyone.find((child) => child.id === id))
+      .filter(Boolean);
+    return [...active, ...archived];
+  }, [active, everyone, entry]);
 
   const initial = useMemo(() => {
     if (entry) {
@@ -131,10 +132,10 @@ export function useEntryForm({ mode, familyId, type: initialType = 'quote', entr
         photos: (entry.media ?? []).map((media) => ({ key: media.id, mediaId: media.id, status: 'ready', existing: true, media })),
       };
     }
-    const active = activeChildren();
-    const known = new Set(active.map((child) => child.id));
+    const present = activeChildren();
+    const known = new Set(present.map((child) => child.id));
     // Sist valgte barn – det er oftest det samme barnet som sier noe morsomt i dag også.
-    const wanted = preset.childIds ?? rememberedChildren(familyId) ?? (active.length === 1 ? [active[0].id] : []);
+    const wanted = preset.childIds ?? rememberedChildren(familyId) ?? (present.length === 1 ? [present[0].id] : []);
     return {
       type: TYPES[initialType] ? initialType : 'quote',
       text: preset.text ?? '',
@@ -319,6 +320,21 @@ export function useEntryForm({ mode, familyId, type: initialType = 'quote', entr
     return [{ entry: { ...base, id: newId(), date }, media: ready.map((photo, index) => toMedia(photo, index === 0)) }];
   }
 
+  /**
+   * Endringen av et eksisterende minne: hele PUT-kroppen (tjeneren erstatter alt), og
+   * bildene som er lagt til og må lastes opp først. Rekkefølgen på bildene er den i skjemaet.
+   * @returns {{ body: object, uploads: Array<{ id: string, takenAt: string|null, variants: object }> }}
+   */
+  function editPlan() {
+    const kept = photos.filter((photo) => photo.status === 'ready');
+    return {
+      body: { ...fields(), date, mediaIds: kept.map((photo) => photo.mediaId), favorite: Boolean(entry?.favorite) },
+      uploads: kept
+        .filter((photo) => !photo.existing)
+        .map((photo) => ({ id: photo.mediaId, takenAt: photo.prepared.takenAt ?? null, variants: photo.prepared.variants })),
+    };
+  }
+
   // Forslagene til milepæler følger alderen til barnet det gjelder.
   const subject = childIds.map((id) => childById(id)).find((child) => child?.birthdate) ?? kids.find((child) => child.birthdate) ?? null;
   const suggestedGroup = milestoneGroupFor(subject ? ageAt(subject.birthdate, date) : null);
@@ -361,6 +377,7 @@ export function useEntryForm({ mode, familyId, type: initialType = 'quote', entr
     fields,
     validate,
     plans,
+    editPlan,
     rememberChildren: () => rememberChildren(familyId, childIds),
   };
 }

@@ -1,0 +1,479 @@
+/* Arket for et nytt minne (og for å endre et). Det man skriver står øverst og ser ut
+   som skrift på papir – ikke som et skjema – resten er små, rolige valg under.
+   Klassene begynner med cap-. */
+
+/* ---------- Det som står klart før arket er tegnet ---------- */
+
+/* Tastaturfanget: et felt som får fokus i selve trykket, så telefonen viser tastaturet
+   (se capture/index.js). Usynlig, men ikke skjult – et skjult felt får ikke fokus. */
+.cap-keyboard {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  /* Under 16 px zoomer iPhone inn på feltet. */
+  font-size: 16px;
+  pointer-events: none;
+}
+
+/* Arket glir ut etter «Lagre» – også når det er skallet som lukker det. */
+.cap-layer.is-leaving {
+  pointer-events: none;
+}
+
+.cap-layer.is-leaving .sheet {
+  animation: sheet-down 180ms ease-in both;
+}
+
+.cap-layer.is-leaving .sheet-scrim {
+  animation: fade-out 180ms ease-in both;
+}
+
+/* ---------- Rammen ---------- */
+
+.cap-sheet .sheet-body {
+  scroll-padding-block: 16px;
+}
+
+/* Krysset som spør før noe forkastes, står akkurat der arkets eget kryss sto. */
+.cap-close {
+  position: absolute;
+  z-index: 3;
+  top: 18px;
+  right: 8px;
+}
+
+/* Nytt minne: valget av type er overskriften, krysset står på samme linje. */
+.cap-new .sheet-head {
+  position: absolute;
+  z-index: 3;
+  top: 21px;
+  right: 8px;
+  min-height: 0;
+  padding: 0;
+}
+
+.cap-new .cap-close {
+  top: 21px;
+}
+
+.cap-new .sheet-body {
+  padding-top: 10px;
+}
+
+.cap-type {
+  margin-right: 50px;
+}
+
+.cap-type .segmented-item {
+  min-height: 38px;
+  padding-inline: 10px;
+}
+
+.cap-form {
+  display: grid;
+  gap: var(--s-5);
+}
+
+.cap-form > .field + .field {
+  margin-top: 0;
+}
+
+.cap-error {
+  margin-bottom: calc(var(--s-2) * -1);
+}
+
+/* Rullende brikkerader går helt ut til arkets kant. */
+.cap-sheet .chip-row-scroll {
+  margin-inline: -20px;
+  padding-inline: 20px;
+  scroll-padding-inline: 20px;
+}
+
+/* ---------- Teksten ---------- */
+
+.cap-block {
+  display: grid;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+/* Felles for det man skriver: rett på papiret, med en strek under som blir tegl når
+   man skriver. Fokus vises med streken og markøren, ikke med en boks. */
+.cap-quote-input,
+.cap-title-input,
+.cap-caption-input {
+  min-height: 0;
+  padding: 6px 0 10px;
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line-strong);
+  border-radius: 0;
+  transition:
+    border-color var(--t-micro) var(--ease),
+    box-shadow var(--t-micro) var(--ease);
+}
+
+.cap-quote-input:hover:not(:disabled),
+.cap-title-input:hover:not(:disabled),
+.cap-caption-input:hover:not(:disabled) {
+  border-bottom-color: var(--ink-2);
+}
+
+.cap-quote-input:focus,
+.cap-title-input:focus,
+.cap-caption-input:focus {
+  outline: none;
+  border-bottom-color: var(--accent);
+  box-shadow: 0 1px 0 var(--accent);
+}
+
+.cap-quote-input[aria-invalid='true'],
+.cap-title-input[aria-invalid='true'],
+.cap-caption-input[aria-invalid='true'] {
+  border-bottom-color: var(--danger);
+  box-shadow: 0 1px 0 var(--danger);
+}
+
+/* Sitatet: stor kursiv, med anførselstegnet hengende i margen – som på kortet. */
+.cap-quote {
+  position: relative;
+}
+
+.cap-quote-mark {
+  position: absolute;
+  left: -2px;
+  top: -1px;
+  font-size: 2.6rem;
+  line-height: 1;
+  color: var(--accent);
+  pointer-events: none;
+}
+
+.cap-quote-input {
+  padding-left: 30px;
+  font-size: var(--fs-24);
+  line-height: 1.3;
+}
+
+.cap-quote-input::placeholder {
+  font-style: italic;
+}
+
+.cap-title-input {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-24);
+  font-weight: 560;
+  line-height: 1.25;
+}
+
+.cap-caption-input {
+  font-size: var(--fs-17);
+}
+
+/* ---------- Forslag til milepæler ---------- */
+
+.cap-suggest {
+  display: grid;
+  gap: var(--s-2);
+  margin-top: calc(var(--s-3) * -1);
+}
+
+.cap-suggest-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: 32px;
+}
+
+/* Aldersgruppa: en stille nedtrekksliste som ser ut som tekst, men treffes som en knapp. */
+.cap-suggest-group {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-2);
+}
+
+.cap-suggest-group select {
+  min-height: 44px;
+  margin: -6px -2px -6px 0;
+  padding: 0 22px 0 8px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-control);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: inherit;
+  appearance: none;
+  cursor: pointer;
+  /* Så bred som valget som vises – ikke som det lengste i lista – så pila står inntil teksten. */
+  field-sizing: content;
+}
+
+.cap-suggest-group select:hover {
+  color: var(--ink);
+}
+
+.cap-suggest-group select:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.cap-suggest-group .icon {
+  position: absolute;
+  right: 2px;
+  pointer-events: none;
+}
+
+.cap-suggest-chips .chip {
+  font-size: var(--fs-15);
+}
+
+/* ---------- Bilder ---------- */
+
+.cap-drop {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 28px 16px 24px;
+  background: var(--sunken);
+  border: 1.5px dashed var(--line-strong);
+  border-radius: var(--r-card);
+  text-align: center;
+  color: var(--ink);
+  transition:
+    border-color var(--t-micro) var(--ease),
+    background-color var(--t-micro) var(--ease);
+}
+
+.cap-drop:hover {
+  border-color: var(--accent);
+}
+
+.cap-drop.is-invalid {
+  border-color: var(--danger);
+}
+
+.cap-drop-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 6px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cap-drop-title {
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-20);
+  font-weight: 600;
+}
+
+.cap-drop-hint {
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+}
+
+/* Valgte bilder som små papirkopier på bordet. */
+.cap-photos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 12px;
+  padding: 4px 2px;
+}
+
+.cap-photo {
+  position: relative;
+  aspect-ratio: 1;
+  padding: 4px;
+  background: var(--print-paper);
+  border-radius: var(--r-print);
+  box-shadow: var(--shadow-print);
+}
+
+.cap-photo:nth-child(3n + 1) { rotate: -1.2deg; }
+.cap-photo:nth-child(3n + 2) { rotate: 0.8deg; }
+.cap-photo:nth-child(3n) { rotate: -0.4deg; }
+
+.cap-photo-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 1px;
+  animation: fade-in var(--t-sheet) var(--ease) both;
+}
+
+.cap-photo-wait {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  background: var(--photo-empty);
+  border-radius: 1px;
+  color: var(--print-ink);
+}
+
+.cap-photo.is-error .cap-photo-wait {
+  color: var(--danger);
+}
+
+.cap-photo-remove {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--inverse);
+  color: var(--on-inverse);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+/* Liten å se på, 44 px å treffe. */
+.cap-photo-remove::after {
+  content: '';
+  position: absolute;
+  inset: -9px;
+}
+
+.cap-photo-more {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+  rotate: none !important;
+}
+
+.cap-photo-add {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: var(--r-control);
+  color: var(--ink-2);
+  transition:
+    border-color var(--t-micro) var(--ease),
+    color var(--t-micro) var(--ease);
+}
+
+.cap-photo-add:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ---------- Det som kan legges til ---------- */
+
+.cap-extras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: calc(var(--s-2) * -1);
+}
+
+.cap-extra {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px 0 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-full);
+  font-size: var(--fs-15);
+  font-weight: 600;
+  color: var(--ink-2);
+  transition:
+    color var(--t-micro) var(--ease),
+    border-color var(--t-micro) var(--ease),
+    background-color var(--t-micro) var(--ease);
+}
+
+.cap-extra:hover {
+  border-style: solid;
+  color: var(--ink);
+  background: var(--sunken);
+}
+
+/* ---------- Nederst ---------- */
+
+.cap-sheet .sheet-foot {
+  align-items: center;
+}
+
+.cap-shortcut {
+  display: none;
+  margin-right: auto;
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+}
+
+.cap-shortcut kbd {
+  display: inline-block;
+  min-width: 24px;
+  padding: 1px 6px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  font: inherit;
+  font-weight: 650;
+  text-align: center;
+  color: var(--ink);
+}
+
+.cap-waiting {
+  flex: 0 1 auto;
+  margin-right: auto;
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+}
+
+@media (min-width: 640px) {
+  .cap-close {
+    top: 12px;
+    right: 12px;
+  }
+
+  .cap-new .sheet-head,
+  .cap-new .cap-close {
+    top: 21px;
+    right: 14px;
+  }
+
+  .cap-new .sheet-body {
+    padding-top: 20px;
+  }
+
+  .cap-sheet .chip-row-scroll {
+    margin-inline: -24px;
+    padding-inline: 24px;
+    scroll-padding-inline: 24px;
+  }
+
+  .cap-save {
+    min-width: 128px;
+  }
+
+  .cap-layer.is-leaving .sheet {
+    animation-name: sheet-pop-out;
+  }
+}
+
+/* Tastatursnarveien vises bare der det finnes et tastatur å bruke den på. */
+@media (min-width: 640px) and (hover: hover) and (pointer: fine) {
+  .cap-shortcut {
+    display: inline;
+  }
+}

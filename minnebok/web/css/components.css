@@ -1159,15 +1159,17 @@
   border-color: var(--line-strong);
 }
 
-/* Sitat: ordene er bildet. Anførselstegnet henger i margen, så teksten flukter. */
-.entry-quote {
+/* Sitat: ordene er bildet. Anførselstegnet henger i margen, så teksten flukter.
+   «.entry >»: selve kortet har også klassen entry-quote (entry-milestone), og skal
+   ikke få sitatets innrykk og anførselstegn – heller ikke på notatet under. */
+.entry > .entry-quote {
   position: relative;
   padding-left: 30px;
   font-size: var(--fs-24);
   color: var(--ink);
 }
 
-.entry-quote p::before {
+.entry > .entry-quote p::before {
   content: '«';
   position: absolute;
   left: -2px;
@@ -1177,13 +1179,13 @@
   color: var(--accent);
 }
 
-.entry-quote p::after {
+.entry > .entry-quote p::after {
   content: '»';
   margin-left: 0.06em;
   color: var(--accent);
 }
 
-.entry-quote.is-long {
+.entry > .entry-quote.is-long {
   font-size: var(--fs-20);
   line-height: 1.34;
 }
@@ -1198,7 +1200,7 @@
 }
 
 /* Milepæl: segl til venstre, tittel til høyre. */
-.entry-milestone {
+.entry > .entry-milestone {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;

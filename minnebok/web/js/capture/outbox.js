@@ -291,6 +291,7 @@ export function createOutbox({
    * Legger et minne i køen. Vises for lytterne med en gang; løftet er oppfylt når
    * minnet er trygt lagret på enheten (ikke når det er sendt).
    * @param {{ familyId: string, userId?: string|null, entry: object, media?: Array<{ id: string, width: number, height: number, takenAt?: string|null, variants: Record<string, Blob|ArrayBuffer>, previewUrl?: string }> }} input
+   *   `previewUrl` (blob:) overtas av køen, som frigjør den når minnet er sendt eller forkastet.
    * @returns {Promise<OutboxItem>}
    */
   async function add({ familyId, userId = null, entry, media = [] }) {
@@ -320,6 +321,14 @@ export function createOutbox({
       nextAttemptAt: 0,
       createdAt: now(),
     };
+    // Forhåndsvisningen skjemaet allerede har laget, tas over med en gang (og ryddes av
+    // oss): kortet skal ha bildet sitt fra første tegning, og ikke spørre tjeneren etter
+    // et bilde som ikke er lastet opp ennå.
+    if (previews) {
+      for (const one of media) {
+        if (one.previewUrl && !previewUrls.has(one.id)) previewUrls.set(one.id, one.previewUrl);
+      }
+    }
     items.set(item.id, item);
     saving.add(item.id);
     emit();

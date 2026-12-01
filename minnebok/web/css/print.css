@@ -1,0 +1,415 @@
+/* Utskriftssiden (/bok/:id/utskrift): verktøylinje og forhåndsvisning på skjermen, og
+   bare arkene på papir. Sidestørrelsen (@page) settes fra skriptet med et konstruert
+   stilark – et <style> laget av skript stoppes av CSP-en.
+
+   Det som gir riktig antall sider (CONTRACT-frontend §7.3): arkene er blokker, de står
+   ikke i en rullende boks eller et skall med fast høyde, og ingenting synlig står foran
+   eller etter dem på papiret (display: none, ikke visibility: hidden). */
+
+/* ---------- Skjerm ---------- */
+
+.bk-print {
+  min-height: 100dvh;
+  background: var(--sunken);
+}
+
+.bk-print-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: calc(var(--top-h) + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) max(var(--gutter), env(safe-area-inset-right, 0px)) 0
+    max(calc(var(--gutter) - 8px), env(safe-area-inset-left, 0px));
+  background: var(--paper);
+  box-shadow: 0 1px 0 var(--line);
+}
+
+.bk-print-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.bk-print-title {
+  overflow: hidden;
+  font-family: var(--font-display);
+  font-variation-settings: var(--display-settings);
+  font-size: var(--fs-17);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.bk-print-sub {
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bk-print-go {
+  flex: none;
+}
+
+/* På smale skjermer får knappen sin egen linje nederst, så tittelen får plass. */
+@media (max-width: 599px) {
+  .bk-print-go {
+    position: fixed;
+    left: var(--gutter);
+    right: var(--gutter);
+    bottom: calc(var(--s-4) + env(safe-area-inset-bottom, 0px));
+    z-index: 30;
+    box-shadow: var(--shadow-float);
+    border-radius: var(--r-control);
+  }
+
+  .bk-print-go .btn {
+    width: 100%;
+  }
+
+  .bk-print-layout {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+.bk-print-layout {
+  display: grid;
+  gap: var(--s-5);
+  padding: var(--s-5) var(--gutter) var(--s-7);
+}
+
+@media (min-width: 960px) {
+  .bk-print-layout {
+    grid-template-columns: minmax(300px, 360px) minmax(0, 1fr);
+    align-items: start;
+    gap: var(--s-6);
+  }
+
+  .bk-print-side {
+    position: sticky;
+    top: calc(var(--top-h) + var(--s-5));
+    max-height: calc(100dvh - var(--top-h) - var(--s-6));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: var(--s-2);
+  }
+}
+
+.bk-print-side {
+  display: grid;
+  gap: var(--s-4);
+  align-content: start;
+  min-width: 0;
+}
+
+.bk-print-card {
+  padding: var(--s-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-card);
+  background: var(--surface);
+}
+
+.bk-print-card-title {
+  margin-bottom: var(--s-3);
+  font-family: var(--font-ui);
+  font-size: var(--fs-15);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.bk-print-status {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  font-size: var(--fs-15);
+  color: var(--ink-2);
+}
+
+.bk-print-status[data-ready='true'] {
+  color: var(--ok);
+}
+
+.bk-print-progress {
+  height: 4px;
+  margin-top: var(--s-3);
+  overflow: hidden;
+  border-radius: var(--r-full);
+  background: var(--sunken);
+}
+
+.bk-print-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width var(--t-sheet) var(--ease);
+}
+
+/* Utfall av/på. */
+.bk-check {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px var(--s-3);
+  align-items: start;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.bk-check input {
+  width: 22px;
+  height: 22px;
+  margin: 1px 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.bk-check-label {
+  font-weight: 650;
+  font-size: var(--fs-15);
+}
+
+.bk-check-hint {
+  grid-column: 2;
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+}
+
+/* Sjekklista før utskrift. */
+.bk-pre-list {
+  display: grid;
+  gap: 2px;
+}
+
+.bk-pre-item {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: var(--s-2) var(--s-3);
+  align-items: start;
+  padding: var(--s-2) 0;
+  font-size: var(--fs-15);
+  line-height: 1.4;
+}
+
+.bk-pre-item + .bk-pre-item {
+  border-top: 1px solid var(--line);
+}
+
+.bk-pre-icon {
+  margin-top: 1px;
+}
+
+.bk-pre-item[data-severity='error'] .bk-pre-icon { color: var(--danger); }
+.bk-pre-item[data-severity='warn'] .bk-pre-icon { color: var(--warn); }
+.bk-pre-item[data-severity='info'] .bk-pre-icon { color: var(--ink-2); }
+
+.bk-pre-where {
+  display: block;
+  font-size: var(--fs-13);
+  font-weight: 650;
+  color: var(--ink-2);
+}
+
+.bk-pre-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  font-size: var(--fs-13);
+  font-weight: 650;
+}
+
+.bk-pre-ok {
+  display: flex;
+  gap: var(--s-2);
+  align-items: center;
+  font-size: var(--fs-15);
+  color: var(--ok);
+}
+
+.bk-pre-more {
+  margin-top: var(--s-2);
+}
+
+.bk-pre-more > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 40px;
+  font-size: var(--fs-13);
+  font-weight: 650;
+  color: var(--ink-2);
+  cursor: pointer;
+  list-style: none;
+}
+
+.bk-pre-more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.bk-pre-more[open] > summary .icon {
+  rotate: 90deg;
+}
+
+/* Hvordan man lagrer PDF i hver nettleser. */
+.bk-howto-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 32px;
+  margin: 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.bk-howto-summary::-webkit-details-marker {
+  display: none;
+}
+
+.bk-howto-card[open] > .bk-howto-summary {
+  margin-bottom: var(--s-3);
+}
+
+.bk-howto-card[open] > .bk-howto-summary .icon {
+  rotate: 90deg;
+}
+
+.bk-howto {
+  display: grid;
+  gap: var(--s-3);
+  font-size: var(--fs-15);
+  line-height: 1.45;
+}
+
+.bk-howto h3 {
+  margin-bottom: 2px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-15);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+.bk-howto p {
+  color: var(--ink-2);
+}
+
+/* Arkene på skjermen: papir på en mørkere flate, med sidetall under. */
+.bk-print-sheets {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-5);
+  min-width: 0;
+}
+
+.bk-print-sheet {
+  display: grid;
+  justify-items: center;
+  gap: var(--s-2);
+  scroll-margin-top: calc(var(--top-h) + var(--s-4));
+}
+
+.bk-print-sheet > .mb-frame {
+  box-shadow: var(--shadow-print);
+}
+
+/* Oppslag: forsiden alene til høyre, så venstre- og høyresider parvis med ryggen i
+   midten, og baksiden alene til venstre (den faller dit av seg selv). */
+.bk-print-sheets[data-spreads] {
+  grid-template-columns: repeat(2, max-content);
+  justify-content: center;
+  column-gap: 0;
+  row-gap: var(--s-5);
+}
+
+.bk-print-sheets[data-spreads] > .bk-print-sheet:first-child {
+  grid-column: 2;
+}
+
+.bk-print-sheets[data-spreads] > .bk-print-sheet:nth-child(even) {
+  justify-items: end;
+}
+
+.bk-print-sheets[data-spreads] > .bk-print-sheet:nth-child(odd) {
+  justify-items: start;
+}
+
+/* Sidetallene står ved ytterkanten av oppslaget, ikke inntil hverandre ved ryggen. */
+.bk-print-sheets[data-spreads] > .bk-print-sheet:nth-child(even) > .bk-print-num {
+  justify-self: start;
+}
+
+.bk-print-sheets[data-spreads] > .bk-print-sheet:nth-child(odd) > .bk-print-num {
+  justify-self: end;
+}
+
+.bk-print-num {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.bk-print-sheet:target > .mb-frame {
+  outline: 3px solid var(--accent);
+  outline-offset: 4px;
+}
+
+/* ---------- Papir ---------- */
+
+@media print {
+  html.mb-printing,
+  html.mb-printing body {
+    margin: 0 !important;
+    padding: 0 !important;
+    min-height: 0 !important;
+    background: none !important;
+  }
+
+  /* Bare boka: ingen meny, ingen meldinger, ingen skjermtekster. */
+  html.mb-printing #app-shell ~ *,
+  html.mb-printing .bk-print-bar,
+  html.mb-printing .bk-print-side,
+  html.mb-printing .bk-print-num,
+  html.mb-printing .bk-print-go {
+    display: none !important;
+  }
+
+  html.mb-printing .bare,
+  html.mb-printing .bk-print,
+  html.mb-printing .bk-print-layout,
+  html.mb-printing .bk-print-sheets {
+    display: block !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: none !important;
+  }
+
+  html.mb-printing .bk-print-sheet {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    break-after: page;
+    break-inside: avoid;
+  }
+
+  html.mb-printing .bk-print-sheet:last-child {
+    break-after: auto;
+  }
+
+  /* Arket i fysiske mål; siden skaleres til trimstørrelsen og ligger 3 mm inn med utfall. */
+  html.mb-printing .mb-frame[data-mode='print'] {
+    width: var(--mb-sheet-w) !important;
+    height: var(--mb-sheet-h) !important;
+    box-shadow: none !important;
+    outline: 0 !important;
+  }
+
+  html.mb-printing .mb-frame[data-mode='print'] > .mb-page {
+    left: var(--mb-inset);
+    top: var(--mb-inset);
+    transform: scale(var(--mb-print-scale));
+  }
+}
