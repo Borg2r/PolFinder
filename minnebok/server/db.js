@@ -28,11 +28,15 @@ export function openDb(path) {
 
   let depth = 0;
 
+  // node:sqlite gir rader uten prototype. Vanlige objekter oppfører seg som alt annet i
+  // koden (sammenligning i tester, JSON, spredning) og koster ingenting i denne skalaen.
+  const plain = (row) => (row === undefined ? undefined : { ...row });
+
   const db = {
     /** Første rad, eller undefined. Parametre: posisjonelle (?) eller ett objekt (:navn). */
-    get: (sql, ...params) => prepare(sql).get(...params),
+    get: (sql, ...params) => plain(prepare(sql).get(...params)),
     /** Alle rader. */
-    all: (sql, ...params) => prepare(sql).all(...params),
+    all: (sql, ...params) => prepare(sql).all(...params).map(plain),
     /** Kjører en endring. Returnerer { changes, lastInsertRowid }. */
     run: (sql, ...params) => prepare(sql).run(...params),
     /** Kjører rå SQL uten parametre (flere setninger går bra). */
