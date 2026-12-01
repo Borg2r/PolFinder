@@ -54,7 +54,7 @@ test('eieren ber om kode, får den på e-post og logger inn', async (t) => {
 
   const me = await client.get('/api/me');
   assert.equal(me.status, 200);
-  assert.deepEqual(me.body, { user: { id: verified.body.user.id, email: KARI, name: '' }, families: [], canCreateFamily: true, dev: false });
+  assert.deepEqual(me.body, { user: { id: verified.body.user.id, email: KARI, name: '' }, families: [], invites: [], canCreateFamily: true, dev: false });
 
   // Neste gang er hun ikke ny.
   app.clock.advance(2 * MINUTE);
@@ -118,7 +118,7 @@ test('fem feil koder, og koden er brukt opp – også for den som så får rikti
   assert.equal((await client.get('/api/me')).status, 401);
 });
 
-test('for mange feil koder stopper videre forsøk for adressen en time', async (t) => {
+test('for mange feil koder stopper videre forsøk for adressen fra samme sted en time', async (t) => {
   const app = await start(t);
   const client = app.client();
   let status;
@@ -128,6 +128,45 @@ test('for mange feil koder stopper videre forsøk for adressen en time', async (
   assert.equal(status, 429);
   app.clock.advance(HOUR + MINUTE);
   assert.equal((await client.post('/api/auth/verify', { email: KARI, code: '000000' })).status, 400);
+});
+
+/** En klient som ser ut til å komme fra en bestemt IP-adresse (bak en proxy vi stoler på). */
+function from(app, ip) {
+  const client = app.client();
+  const call = client.call;
+  client.call = (method, path, options = {}) =>
+    call(method, path, { ...options, headers: { ...options.headers, 'x-forwarded-for': ip } });
+  return client;
+}
+
+test('andres feil koder sperrer ikke den som har riktig kode', async (t) => {
+  const app = await start(t, { TRUST_PROXY: '1' });
+  const stranger = from(app, '198.51.100.66');
+  let status;
+  for (let i = 0; i < 11; i += 1) {
+    status = (await stranger.post('/api/auth/verify', { email: KARI, code: '000000' })).status;
+  }
+  assert.equal(status, 429, 'den som gjetter, stoppes');
+
+  const kari = from(app, '203.0.113.5');
+  assert.equal((await kari.post('/api/auth/request-code', { email: KARI })).status, 200);
+  await settle();
+  const verified = await kari.post('/api/auth/verify', { email: KARI, code: codeIn(app.sent.at(-1)) });
+  assert.equal(verified.status, 200, JSON.stringify(verified.body));
+  // Den som gjettet, er fortsatt stoppet.
+  assert.equal((await stranger.post('/api/auth/verify', { email: KARI, code: '000000' })).status, 429);
+});
+
+test('IPv6: adressene i ett /64-nett deler grensa per IP', async (t) => {
+  const app = await start(t, { TRUST_PROXY: '1', SIGNUP_MODE: 'open' });
+  const statuses = [];
+  for (let i = 1; i <= 21; i += 1) {
+    const client = from(app, `2001:db8:1:2::${i.toString(16)}`);
+    statuses.push((await client.post('/api/auth/request-code', { email: `person${i}@example.no` })).status);
+  }
+  assert.deepEqual(statuses, [...Array(20).fill(200), 429]);
+  // Et annet nett har sin egen grense.
+  assert.equal((await from(app, '2001:db8:1:3::1').post('/api/auth/request-code', { email: 'ny@example.no' })).status, 200);
 });
 
 test('lukket modus: en ukjent adresse får samme svar, men ingen e-post, ingen kode og ingen konto', async (t) => {
@@ -223,13 +262,79 @@ test('grense per IP-adresse: én maskin kan ikke gå gjennom mange adresser', as
   assert.equal((await app.anon.post('/api/auth/request-code', { email: KARI })).status, 429);
 });
 
-test('nødbremsen: aldri flere e-poster i døgnet enn MAIL_DAILY_CAP, men svaret er det samme', async (t) => {
+test('nødbremsen: aldri flere e-poster i døgnet enn MAIL_DAILY_CAP – og den som ikke får kode, får vite det', async (t) => {
   const app = await start(t, { SIGNUP_MODE: 'open', MAIL_DAILY_CAP: '3' });
-  for (let i = 0; i < 5; i += 1) {
-    const res = await app.anon.post('/api/auth/request-code', { email: `person${i}@example.no` });
-    assert.equal(res.status, 200);
+  for (let i = 0; i < 3; i += 1) {
+    assert.equal((await app.anon.post('/api/auth/request-code', { email: `person${i}@example.no` })).status, 200);
+  }
+  for (const email of ['person3@example.no', KARI]) {
+    const res = await app.anon.post('/api/auth/request-code', { email });
+    assert.equal(res.status, 503);
+    assert.equal(res.body.error.code, 'mail_unavailable');
   }
   assert.equal(app.sent.length, 3);
+  app.clock.advance(DAY + MINUTE);
+  assert.equal((await app.anon.post('/api/auth/request-code', { email: 'person3@example.no' })).status, 200);
+  assert.equal(app.sent.length, 4);
+});
+
+test('nødbremsen: en del av kvoten er holdt av, så de som har konto alltid kan logge inn', async (t) => {
+  // 10 i døgnet: 8 for hvem som helst, 2 bare for dem som har konto.
+  const app = await start(t, { SIGNUP_MODE: 'open', OWNER_EMAILS: '', MAIL_DAILY_CAP: '10', TRUST_PROXY: '1' });
+  app.login(KARI, 'Kari');
+  app.login('ola@example.no', 'Ola');
+  const ask = (email, i) => from(app, `198.51.100.${i}`).post('/api/auth/request-code', { email });
+  for (let i = 0; i < 8; i += 1) assert.equal((await ask(`ny${i}@example.no`, i)).status, 200);
+  const refused = await ask('ny8@example.no', 8);
+  assert.equal(refused.status, 503, 'med åpen registrering får den nye vite at koden ikke kommer');
+  assert.equal(refused.body.error.code, 'mail_unavailable');
+
+  assert.equal((await ask(KARI, 9)).status, 200);
+  assert.equal((await ask('ola@example.no', 10)).status, 200);
+  assert.deepEqual(app.sent.slice(-2).map((mail) => mail.to), [KARI, 'ola@example.no']);
+  assert.equal(app.sent.length, 10);
+  // Nå er alt brukt.
+  app.clock.advance(2 * MINUTE);
+  assert.equal((await ask(KARI, 11)).status, 503);
+  assert.equal(app.sent.length, 10);
+});
+
+test('nødbremsen med lukket registrering røper ikke hvem som er med', async (t) => {
+  // 5 i døgnet: 4 for hvem som helst, 1 bare for dem som har konto (her: eieren).
+  const app = await start(t, { MAIL_DAILY_CAP: '5' });
+  const kari = app.login(KARI, 'Kari');
+  const family = app.seedFamily(kari);
+  for (let i = 0; i < 5; i += 1) {
+    const res = await kari.post(`/api/families/${family.id}/invites`, { email: `gjest${i}@example.no`, role: 'viewer', sendMail: false });
+    assert.equal(res.status, 201);
+  }
+  const ask = async (email) => {
+    const res = await app.anon.post('/api/auth/request-code', { email });
+    await settle();
+    return res;
+  };
+  for (let i = 0; i < 4; i += 1) assert.equal((await ask(`gjest${i}@example.no`)).status, 200);
+  assert.equal(app.sent.length, 4);
+
+  // Det som er igjen, er holdt av: en invitert uten konto får ingen kode – men samme svar
+  // som en adresse som ikke er med.
+  const invited = await ask('gjest4@example.no');
+  const stranger = await ask('fremmed@example.no');
+  assert.deepEqual([invited.status, stranger.status], [200, 200]);
+  assert.deepEqual({ ...invited.body, email: '' }, { ...stranger.body, email: '' });
+  assert.equal(app.sent.length, 4);
+
+  assert.equal((await ask(KARI)).status, 200);
+  assert.deepEqual(app.sent.at(-1).to, KARI);
+
+  // Hele kvoten er brukt: alle får samme beskjed, også den som ikke er med.
+  app.clock.advance(2 * MINUTE);
+  for (const email of ['gjest4@example.no', 'fremmed@example.no', 'ola@example.no']) {
+    const res = await ask(email);
+    assert.equal(res.status, 503, email);
+    assert.equal(res.body.error.code, 'mail_unavailable');
+  }
+  assert.equal(app.sent.length, 5);
 });
 
 test('utviklingsmodus viser koden i svaret – ellers aldri', async (t) => {
@@ -275,7 +380,22 @@ test('logg ut avslutter denne enheten, logg ut overalt avslutter alle', async (t
   assert.equal((await laptop.post('/api/auth/logout-all')).status, 204);
   assert.equal((await tablet.get('/api/me')).status, 401);
   assert.equal(app.db.get('SELECT COUNT(*) AS n FROM sessions').n, 0);
-  assert.equal((await app.anon.post('/api/auth/logout')).status, 401);
+
+  // «Logg ut» på nettbrettet etterpå: innloggingen der er alt borte, men kjeksen og
+  // bildene i mellomlageret skal likevel bort fra maskinen.
+  for (const [client, path] of [[tablet, '/api/auth/logout'], [tablet, '/api/auth/logout-all'], [app.anon, '/api/auth/logout']]) {
+    const res = await client.post(path);
+    assert.equal(res.status, 204, path);
+    assert.match(res.headers.get('set-cookie'), /^minnebok=; .*Max-Age=0/);
+    assert.equal(res.headers.get('clear-site-data'), '"cache"');
+  }
+  // Og en kjeks som er gått ut av seg selv, rører ingen andres innlogging.
+  const desk = app.login(KARI, 'Kari');
+  const phoneAgain = app.login(KARI, 'Kari');
+  app.db.run('UPDATE sessions SET expires_at = 0 WHERE token_hash = (SELECT MIN(token_hash) FROM sessions)');
+  const [expired, live] = (await desk.get('/api/me')).status === 401 ? [desk, phoneAgain] : [phoneAgain, desk];
+  assert.equal((await expired.post('/api/auth/logout-all')).status, 204);
+  assert.equal((await live.get('/api/me')).status, 200);
 });
 
 test('ny innlogging i samme nettleser erstatter den gamle', async (t) => {

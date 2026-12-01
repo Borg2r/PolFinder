@@ -17,9 +17,15 @@ const MB = 1024 * KB;
 /** Største fil per størrelse. Nettleseren lager dem godt under dette. */
 export const VARIANT_LIMITS = { thumb: 300 * KB, medium: 2 * MB, full: 15 * MB };
 export const MAX_MEDIA_PER_FAMILY = 20_000;
-// Et bilde som ikke hører til noe minne, er en opplasting som ble avbrutt eller et bilde
-// som er tatt ut av minnet sitt. Et døgn er god tid for nettleseren til å fullføre.
-export const UNATTACHED_KEEP_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// Et bilde som aldri har vært i bruk, er en opplasting der minnet ennå ikke er sendt.
+// Utboksen på telefonen laster opp bildene først og minnet til slutt, og kan bli liggende
+// midt imellom i dagevis: telefonen låst midt i en sending, en uke på hytta, tjeneren nede
+// en helg. Fristen er derfor lang, og regnes fra siste opplasting.
+export const UPLOAD_KEEP_MS = 30 * DAY_MS;
+// Et bilde som er tatt ut av minnet sitt eller ikke lenger er profilbilde, er ikke i bruk
+// av noen. Det får et døgn, regnet fra da det skjedde, før det ryddes bort.
+export const DETACHED_KEEP_MS = DAY_MS;
 
 // Kolonnenavnene står her som faste tekster, så SQL aldri settes sammen av noe utenfra.
 const BYTES_COLUMN = { thumb: 'thumb_bytes', medium: 'medium_bytes', full: 'full_bytes' };
@@ -214,10 +220,12 @@ export default function register(router, services) {
 
   // ---------- Rydding ----------
 
-  // Bilder som ikke hører til noe minne og ikke er profilbildet til et barn. Fristen
-  // regnes fra siste opplasting: en telefon som fortsetter der den slapp etter et døgn
-  // uten dekning, skal ikke miste bildet idet det blir komplett.
-  const ABANDONED = `entry_id IS NULL AND uploaded_at < ?
+  // Bilder som ikke hører til noe minne og ikke er profilbildet til et barn, og som har
+  // ligget slik lenge nok (se fristene øverst). For et bilde som aldri har vært i bruk,
+  // regnes fristen fra siste opplasting: en telefon som fortsetter der den slapp, skal ikke
+  // miste bildet idet det blir komplett. Parametrene er de to grensene, i den rekkefølgen.
+  const ABANDONED = `entry_id IS NULL
+    AND CASE WHEN detached_at IS NULL THEN uploaded_at < ? ELSE detached_at < ? END
     AND NOT EXISTS (SELECT 1 FROM children c WHERE c.family_id = media.family_id AND c.avatar_media_id = media.id)`;
 
   /**
@@ -226,13 +234,13 @@ export default function register(router, services) {
    * forsvinner til slutt. Stopper tjeneren underveis, står den tømte raden igjen og tas
    * ved neste rydding – det blir aldri liggende filer som ingen rad peker på.
    */
-  async function collectFamily(fid, cutoff) {
+  async function collectFamily(fid, cutoffs) {
     const doomed = db.all(
       `UPDATE media SET thumb_bytes = NULL, medium_bytes = NULL, full_bytes = NULL
         WHERE family_id = ? AND ${ABANDONED}
         RETURNING id`,
       fid,
-      cutoff,
+      ...cutoffs,
     );
     let removed = 0;
     for (const { id } of doomed) {
@@ -254,11 +262,11 @@ export default function register(router, services) {
 
   // Gjelder alle familier: dette er tjenerens egen rydding, ikke noe en bruker ber om.
   services.onMaintenance(async () => {
-    const cutoff = clock() - UNATTACHED_KEEP_MS;
-    const families = db.all(`SELECT DISTINCT family_id FROM media WHERE ${ABANDONED}`, cutoff);
+    const cutoffs = [clock() - UPLOAD_KEEP_MS, clock() - DETACHED_KEEP_MS];
+    const families = db.all(`SELECT DISTINCT family_id FROM media WHERE ${ABANDONED}`, ...cutoffs);
     let removed = 0;
     for (const { family_id: fid } of families) {
-      removed += await inFamily(fid, () => collectFamily(fid, cutoff));
+      removed += await inFamily(fid, () => collectFamily(fid, cutoffs));
     }
     if (removed > 0) log.info(`Ryddet bort ${removed} bilder som ikke hørte til noe minne`);
   });

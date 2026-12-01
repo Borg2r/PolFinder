@@ -2,6 +2,7 @@
 // veien ut. Lite brukt, så den er holdt enkel: ett skjema og noen få knapper.
 
 import { api, errorMessage } from '../api.js';
+import { confirmUnsentBeforeLogout, forgetUnsent } from '../capture/pending.js';
 import { Avatar } from '../components/avatar.js';
 import { Button } from '../components/button.js';
 import { Field, TextInput } from '../components/form.js';
@@ -133,6 +134,7 @@ export function AccountView() {
 
   const leave = async (everywhere) => {
     if (leaving) return;
+    if (!(await confirmUnsentBeforeLogout(user.id))) return;
     if (everywhere) {
       const ok = await confirm({
         title: 'Logge ut alle enheter?',
@@ -145,8 +147,10 @@ export function AccountView() {
     setLeaving(everywhere ? 'everywhere' : 'here');
     try {
       await logout({ everywhere });
-      // Ingenting om familien skal ligge igjen på en enhet som er logget ut.
+      // Ingenting om familien skal ligge igjen på en enhet som er logget ut – heller
+      // ikke minner som aldri ble sendt, med bildene sine.
       clearPrefs();
+      await forgetUnsent(user.id);
     } catch (failure) {
       toast(errorMessage(failure), { tone: 'danger' });
       setLeaving(null);

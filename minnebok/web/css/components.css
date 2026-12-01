@@ -858,6 +858,11 @@
   pointer-events: none;
 }
 
+/* Mens et ark er åpent, skal en beskjed aldri stå i veien for et trykk i arket. */
+html.is-locked .toast {
+  pointer-events: none;
+}
+
 .toast {
   pointer-events: auto;
   display: flex;
@@ -1068,6 +1073,24 @@
 
 .banner-danger .banner-icon { color: var(--danger); }
 
+/* ---------- Invitasjoner til meg ---------- */
+
+.invite-offers {
+  display: grid;
+  gap: var(--s-3);
+}
+
+.invite-offer .banner-text > p {
+  margin: 0;
+}
+
+.invite-offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+}
+
 /* ---------- Bilder ---------- */
 
 .photo {
@@ -1122,8 +1145,12 @@
 .entry {
   position: relative;
   display: grid;
+  /* minmax(0, …): et langt ord («Neeeeeeeeei!») skal brytes, ikke gjøre kortet – og
+     siden – bredere enn skjermen. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--s-3);
   min-width: 0;
+  overflow-wrap: anywhere;
   padding: 20px 20px 14px;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -1355,19 +1382,43 @@
   color: var(--ink-2);
 }
 
+/* Hvem og når brytes pent på smale skjermer: prikkene følger første navn (de står i
+   samme tekstlinje), og skilletegnet foran datoen vises bare når datoen står på samme
+   linje som det foran. Hvert ledd har plass til skilletegnet på venstre side; linja er
+   trukket like langt til venstre, og .entry-who klipper det som havner utenfor – altså
+   skilletegnet når datoen begynner en ny linje. */
 .entry-who {
   flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  /* Plass til håndskriftens løkker, som ellers klippes. */
+  padding-block: 2px;
+  margin-block: -2px;
+}
+
+.entry-who-line {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 7px;
+  row-gap: 2px;
+  margin-left: -13px;
+}
+
+.entry-who-line > * {
+  position: relative;
+  padding-left: 13px;
   min-width: 0;
+}
+
+.entry-who-names {
+  overflow-wrap: anywhere;
 }
 
 .entry-dots {
   display: inline-flex;
   gap: 3px;
-  align-self: center;
+  margin-right: 7px;
+  vertical-align: 0.05em;
 }
 
 .entry-name {
@@ -1384,9 +1435,11 @@
   white-space: nowrap;
 }
 
-.entry-who > * + .entry-date::before {
+.entry-who-line > * + .entry-date::before {
   content: '·';
-  margin-right: 7px;
+  position: absolute;
+  /* Litt til høyre for midten: håndskriften i alderen heller utover sin egen boks. */
+  left: 5px;
 }
 
 .entry-pending {

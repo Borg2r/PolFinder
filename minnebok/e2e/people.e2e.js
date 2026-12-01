@@ -206,6 +206,53 @@ export default async function ({ check, startE2E }) {
     await page.locator('[data-invite]').waitFor({ state: 'detached' });
     check('en invitasjon kan trekkes tilbake', ((await getJson(page, `/api/families/${family.id}`)).invites ?? []).length === 0);
 
+    // Åpen registrering: en som alt har bruker og sin egen minnebok, blir ikke lagt til
+    // uten å si ja selv. Invitasjonen venter øverst på tidslinja.
+    const nabo = await e2e.newUserPage('nabo@example.no', 'Nils Nabo');
+    e2e.seedFamily(nabo.user, 'Familien Nabo');
+    await page.getByRole('button', { name: 'Legg til', exact: true }).click();
+    await inviteSheet.getByLabel('E-postadresse').fill('nabo@example.no');
+    await inviteSheet.getByRole('radio', { name: 'Kan bidra' }).click();
+    await inviteSheet.getByRole('button', { name: 'Send invitasjon' }).click();
+    await page.locator('[data-invite]').waitFor();
+    const naboBefore = (await nabo.user.get('/api/me')).body;
+    check(
+      'en som alt har bruker, er invitert – ikke lagt til',
+      naboBefore.families.length === 1 && naboBefore.invites.length === 1 && naboBefore.invites[0].family.name === 'Familien Hansen',
+    );
+    await e2e.open(nabo.page, '/');
+    const offer = nabo.page.getByRole('region', { name: 'Invitasjoner' });
+    await offer.getByText('Bli med i Familien Hansen?').waitFor();
+    check('invitasjonen står øverst på tidslinja, med hvem som sendte den', (await offer.textContent()).includes('Kari Hansen har invitert deg'));
+    await e2e.shot(nabo.page, 'people-invite-offer');
+    await offer.getByRole('button', { name: 'Bli med' }).click();
+    await offer.waitFor({ state: 'detached' });
+    const naboAfter = (await nabo.user.get('/api/me')).body;
+    const naboOpen = await nabo.page.evaluate(async () => (await import('/js/store.js')).store.get().familyId);
+    check(
+      '«Bli med»: med i minneboka som bidragsyter, og den er åpen',
+      naboAfter.families.some((item) => item.id === family.id && item.role === 'editor') && naboAfter.invites.length === 0 && naboOpen === family.id,
+    );
+
+    // Uten egen minnebok kommer invitasjonen som første steg i velkomsten – og «Nei takk»
+    // går videre til å lage sin egen.
+    const tante = await e2e.newUserPage('tante@example.no', 'Tante Tove');
+    await page.getByRole('button', { name: 'Legg til', exact: true }).click();
+    await inviteSheet.getByLabel('E-postadresse').fill('tante@example.no');
+    await inviteSheet.getByRole('button', { name: 'Send invitasjon' }).click();
+    await page.locator('[data-invite]').waitFor();
+    await e2e.open(tante.page, '/');
+    await tante.page.waitForURL('**/velkommen');
+    await tante.page.getByRole('heading', { name: 'Du er invitert til Familien Hansen' }).waitFor();
+    await e2e.shot(tante.page, 'people-welcome-invites');
+    await tante.page.getByRole('button', { name: 'Nei takk' }).click();
+    await tante.page.getByLabel('Navn på minneboka').waitFor();
+    await e2e.open(page, '/familie');
+    check(
+      '«Nei takk»: invitasjonen er borte for begge, og velkomsten går videre',
+      (await page.locator('[data-invite]').count()) === 0 && ((await tante.user.get('/api/me')).body.invites ?? []).length === 0,
+    );
+
     await page.getByRole('button', { name: 'Forlat minneboka' }).click();
     check('eneste eier får forklart hvorfor hun ikke kan forlate', await page.getByText(/Du er den eneste eieren/).isVisible());
     await settle(page);
@@ -238,11 +285,23 @@ export default async function ({ check, startE2E }) {
 
     await e2e.open(page, '/barn');
     check('lista har et kort for Emma med alder', (await page.locator('.child-card').count()) === 1 && /3 år 11 mnd/.test(await page.locator('.child-card').textContent()));
-    await page.getByRole('button', { name: 'Legg til barn' }).click();
+    // Tastaturbrukere skal tilbake til knappen de kom fra når arket lukkes – ikke til toppen av siden.
+    const addChildButton = page.getByRole('button', { name: 'Legg til barn' });
+    await addChildButton.focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('dialog', { name: 'Nytt barn' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.getByRole('dialog', { name: 'Nytt barn' }).waitFor({ state: 'detached' });
+    check('fokus går tilbake til knappen når arket lukkes', await addChildButton.evaluate((el) => el === document.activeElement));
+    await addChildButton.click();
     const addSheet = page.getByRole('dialog', { name: 'Nytt barn' });
     await addSheet.getByRole('button', { name: 'Legg til', exact: true }).click();
     check('et barn uten navn stoppes ved feltet', await addSheet.getByText('Skriv inn navnet.').isVisible());
     await addSheet.getByLabel('Navn', { exact: true }).fill('Jonas');
+    check(
+      'feilen forsvinner når navnet er skrevet inn',
+      (await addSheet.getByText('Skriv inn navnet.').count()) === 0 && (await addSheet.locator('[aria-invalid="true"]').count()) === 0,
+    );
     await addSheet.getByLabel(/Fødselsdato/).fill(addDays(today, -200));
     check('neste ledige farge er valgt', await addSheet.getByRole('radio', { name: 'Korall' }).isChecked());
     await settle(page);

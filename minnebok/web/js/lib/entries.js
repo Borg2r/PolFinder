@@ -13,6 +13,8 @@ export const PAGE_SIZE = 40;
 
 // Flere strømmer enn dette (mange ulike filtre prøvd) er bare brukt minne.
 const MAX_FEEDS = 8;
+// Så mange endringer huskes for å rette opp svar som var underveis da de skjedde.
+const MAX_LOG = 200;
 
 /** Samme rekkefølge som tjeneren: dato synkende, så opprettet synkende, så ID. */
 export function compareEntries(a, b) {
@@ -64,8 +66,8 @@ export function matchesFilter(entry, filter) {
 }
 
 /**
- * Det tjeneren vil ha i en PUT. Den erstatter hele minnet, så alt må med hver gang –
- * også når bare stjernen endres.
+ * Det tjeneren vil ha i en PUT. Den erstatter hele minnet, så alt må med hver gang.
+ * (Stjernen alene sendes med api.setFavorite.)
  */
 export function entryBody(entry, patch = {}) {
   return {
@@ -80,6 +82,54 @@ export function entryBody(entry, patch = {}) {
   };
 }
 
+// Feltene i et minne som har én verdi. Barn og bilder er lister og flettes for seg.
+const SINGLE_FIELDS = ['type', 'date', 'text', 'note', 'favorite'];
+
+const sameList = (a, b) => a.length === b.length && a.every((id, index) => id === b[index]);
+
+/**
+ * Min endring av en liste lagt oppå deres: det jeg la til og tok bort (sammenlignet med
+ * `opened`), gjøres på deres liste. Ingen endring hos meg: deres. Ingen hos dem: min.
+ */
+function mergeList(base, opened, mine, theirs) {
+  if (sameList(mine, opened)) return [...theirs];
+  if (sameList(theirs, base)) return [...mine];
+  const removed = new Set(opened.filter((id) => !mine.includes(id)));
+  const kept = theirs.filter((id) => !removed.has(id));
+  return [...kept, ...mine.filter((id) => !opened.includes(id) && !kept.includes(id))];
+}
+
+/**
+ * Noen andre kan ha lagret minnet mens arket mitt var åpent. Fletter min endring inn i det
+ * som er lagret nå, så ingen av oss mister noe i det stille. Alle er på formen til entryBody():
+ *   base   – minnet slik tjeneren hadde det da arket ble åpnet
+ *   mine   – det jeg vil lagre
+ *   theirs – det som er lagret nå
+ *   opened – det skjemaet ville sendt uendret (standard: base). Skjemaet rydder teksten på
+ *            sin måte; et felt jeg ikke har rørt, skal ikke regnes som endret av den grunn.
+ * Et felt bare én av oss har endret, får den endringen, og et felt jeg ikke har rørt, sendes
+ * slik det er lagret. Barn og bilder flettes: det jeg la til og tok bort, gjøres på deres
+ * liste, så et bilde de la til blir stående. Har begge endret samme felt til noe ulikt, står
+ * det i `conflicts`, og deres verdi brukes – eller min, med preferMine (brukeren har sett
+ * beskjeden og lagrer likevel).
+ * @returns {{ body: object, conflicts: string[] }}
+ */
+export function mergeEdit(base, mine, theirs, { opened = base, preferMine = false } = {}) {
+  const body = {};
+  const conflicts = [];
+  for (const field of SINGLE_FIELDS) {
+    if (Object.is(mine[field], opened[field])) body[field] = theirs[field];
+    else if (Object.is(theirs[field], base[field]) || Object.is(theirs[field], mine[field])) body[field] = mine[field];
+    else {
+      conflicts.push(field);
+      body[field] = preferMine ? mine[field] : theirs[field];
+    }
+  }
+  body.childIds = mergeList(base.childIds, opened.childIds, mine.childIds, theirs.childIds);
+  body.mediaIds = mergeList(base.mediaIds, opened.mediaIds, mine.mediaIds, theirs.mediaIds);
+  return { body, conflicts };
+}
+
 /** Deler en sortert liste i måneder: [{ key: '2026-05', entries: [...] }]. */
 export function groupByMonth(entries) {
   const groups = [];
@@ -92,11 +142,30 @@ export function groupByMonth(entries) {
   return groups;
 }
 
+/**
+ * Legger `entry` inn i en sortert liste for et filter – eller tar det ut når det ikke
+ * (lenger) passer. Et minne eldre enn alt som er hentet, venter til neste side.
+ */
+function placeIn(list, nextCursor, filter, id, entry) {
+  const without = list.filter((item) => item.id !== id);
+  if (!entry || !matchesFilter(entry, filter)) return without.length === list.length ? list : without;
+  const last = without[without.length - 1];
+  const beyond = nextCursor !== null && (!last || compareEntries(entry, last) > 0);
+  if (beyond) return without.length === list.length ? list : without;
+  return [...without, entry].sort(compareEntries);
+}
+
 export function createEntryCache({ now = Date.now } = {}) {
   /** @type {Map<string, { familyId: string, filter: EntryFilter, entries: object[], nextCursor: string|null, loadedAt: number }>} */
   const feeds = new Map();
   const byId = new Map();
   const listeners = new Set();
+  // Endringer gjort her (sendt, endret, slettet), nummerert. Et svar fra tjeneren som var
+  // underveis da endringen skjedde, ble regnet ut før den – og ville tatt den bort igjen.
+  // Den som henter, noterer mark() før forespørselen og gir den med svaret (since).
+  /** @type {Array<{ seq: number, familyId: string, id: string, entry: object|null }>} */
+  const log = [];
+  let seq = 0;
 
   const idKey = (familyId, id) => `${familyId}/${id}`;
 
@@ -104,8 +173,31 @@ export function createEntryCache({ now = Date.now } = {}) {
     for (const listener of [...listeners]) listener();
   }
 
-  function remember(familyId, entries) {
-    for (const entry of entries) byId.set(idKey(familyId, entry.id), entry);
+  function record(familyId, id, entry) {
+    seq += 1;
+    log.push({ seq, familyId, id, entry });
+    if (log.length > MAX_LOG) log.shift();
+  }
+
+  /** Endringene etter `since` for familien, eldste først. */
+  function changesSince(familyId, since) {
+    if (since === undefined || since === null || since >= seq) return [];
+    return log.filter((change) => change.seq > since && change.familyId === familyId);
+  }
+
+  /** Et svar fra tjeneren, med det som er endret her mens det var underveis lagt oppå. */
+  function catchUp(familyId, filter, entries, nextCursor, since) {
+    let list = entries;
+    for (const change of changesSince(familyId, since)) {
+      list = placeIn(list, nextCursor, normalizeFilter(filter), change.id, change.entry);
+    }
+    return list;
+  }
+
+  function remember(familyId, entries, since) {
+    const changed = new Set(changesSince(familyId, since).map((change) => change.id));
+    // Det tjeneren svarte, er eldre enn endringen vi alt kjenner til.
+    for (const entry of entries) if (!changed.has(entry.id)) byId.set(idKey(familyId, entry.id), entry);
   }
 
   function store(familyId, filter, feed) {
@@ -117,27 +209,37 @@ export function createEntryCache({ now = Date.now } = {}) {
   }
 
   return {
+    /**
+     * Et merke for «nå», tatt før en forespørsel. Gis tilbake som `since` med svaret, så
+     * endringer gjort her mens svaret var underveis ikke viskes ut av det.
+     */
+    mark() {
+      return seq;
+    },
+
     /** Strømmen for et utvalg, eller null når den ikke er hentet. */
     feed(familyId, filter) {
       return feeds.get(filterKey(familyId, filter)) ?? null;
     },
 
-    /** Første side er hentet: bytt ut alt. */
-    setFeed(familyId, filter, { entries, nextCursor }) {
-      remember(familyId, entries);
-      store(familyId, filter, { entries: [...entries], nextCursor: nextCursor ?? null, loadedAt: now() });
+    /** Første side er hentet: bytt ut alt. @param {{ since?: number }} [options] se mark() */
+    setFeed(familyId, filter, { entries, nextCursor }, { since } = {}) {
+      remember(familyId, entries, since);
+      const cursor = nextCursor ?? null;
+      store(familyId, filter, { entries: catchUp(familyId, filter, [...entries], cursor, since), nextCursor: cursor, loadedAt: now() });
       emit();
     },
 
-    /** Neste side er hentet: legg til nederst. */
-    appendFeed(familyId, filter, { entries, nextCursor }) {
+    /** Neste side er hentet: legg til nederst. @param {{ since?: number }} [options] se mark() */
+    appendFeed(familyId, filter, { entries, nextCursor }, { since } = {}) {
       const feed = feeds.get(filterKey(familyId, filter));
       if (!feed) return;
-      remember(familyId, entries);
+      remember(familyId, entries, since);
       const seen = new Set(feed.entries.map((entry) => entry.id));
+      const cursor = nextCursor ?? null;
       store(familyId, filter, {
-        entries: [...feed.entries, ...entries.filter((entry) => !seen.has(entry.id))],
-        nextCursor: nextCursor ?? null,
+        entries: catchUp(familyId, filter, [...feed.entries, ...entries.filter((entry) => !seen.has(entry.id))], cursor, since),
+        nextCursor: cursor,
         loadedAt: feed.loadedAt,
       });
       emit();
@@ -146,10 +248,11 @@ export function createEntryCache({ now = Date.now } = {}) {
     /**
      * Første side er hentet på nytt (appen kom fram igjen): toppen byttes ut, og det
      * som alt var hentet lenger ned beholdes, så brukeren ikke mister plassen sin.
+     * @param {{ since?: number }} [options] se mark()
      */
-    refreshFeed(familyId, filter, { entries, nextCursor }) {
+    refreshFeed(familyId, filter, { entries, nextCursor }, { since } = {}) {
       const feed = feeds.get(filterKey(familyId, filter));
-      remember(familyId, entries);
+      remember(familyId, entries, since);
       let merged = [...entries];
       let cursor = nextCursor ?? null;
       if (feed && cursor !== null && entries.length > 0) {
@@ -161,7 +264,7 @@ export function createEntryCache({ now = Date.now } = {}) {
           cursor = feed.nextCursor;
         }
       }
-      store(familyId, filter, { entries: merged, nextCursor: cursor, loadedAt: now() });
+      store(familyId, filter, { entries: catchUp(familyId, filter, merged, cursor, since), nextCursor: cursor, loadedAt: now() });
       emit();
     },
 
@@ -173,18 +276,12 @@ export function createEntryCache({ now = Date.now } = {}) {
     /** Et minne er nytt eller endret: oppdater det i alle strømmer det hører hjemme i. */
     upsert(familyId, entry) {
       byId.set(idKey(familyId, entry.id), entry);
+      record(familyId, entry.id, entry);
       for (const [key, feed] of feeds) {
         if (feed.familyId !== familyId) continue;
-        const without = feed.entries.filter((item) => item.id !== entry.id);
-        const had = without.length !== feed.entries.length;
-        let entries = without;
-        if (matchesFilter(entry, feed.filter)) {
-          const last = without[without.length - 1];
-          // Eldre enn alt som er hentet, og mer gjenstår: det kommer med neste side.
-          const beyond = feed.nextCursor !== null && (!last || compareEntries(entry, last) > 0);
-          if (!beyond) entries = [...without, entry].sort(compareEntries);
-        }
-        if (had || entries !== without) feeds.set(key, { ...feed, entries });
+        // Eldre enn alt som er hentet, og mer gjenstår: det kommer med neste side.
+        const entries = placeIn(feed.entries, feed.nextCursor, feed.filter, entry.id, entry);
+        if (entries !== feed.entries) feeds.set(key, { ...feed, entries });
       }
       emit();
     },
@@ -193,6 +290,7 @@ export function createEntryCache({ now = Date.now } = {}) {
     remove(familyId, id) {
       const entry = byId.get(idKey(familyId, id)) ?? null;
       byId.delete(idKey(familyId, id));
+      record(familyId, id, null);
       for (const [key, feed] of feeds) {
         if (feed.familyId !== familyId) continue;
         const entries = feed.entries.filter((item) => item.id !== id);
@@ -214,6 +312,7 @@ export function createEntryCache({ now = Date.now } = {}) {
     clear() {
       feeds.clear();
       byId.clear();
+      log.length = 0;
       emit();
     },
 

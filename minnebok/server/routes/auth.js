@@ -16,7 +16,7 @@ import { loginCodeMail } from '../mail/messages.js';
 import { normalizeEmail, parseEmail } from '../../shared/email.js';
 import { newId } from '../../shared/ids.js';
 import * as v from '../../shared/validate.js';
-import { canCreateFamily } from './families.js';
+import { canCreateFamily, invitesFor } from './families.js';
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -38,11 +38,16 @@ const REQUESTS_PER_IP = [
   { max: 60, windowMs: DAY_MS, message: TOO_MANY_FROM_HERE },
 ];
 
-// Hvor mange feil koder som tåles. Sammen med de fem forsøkene hver kode har, gjør dette
-// at seks sifre ikke kan gjettes i praksis.
+// Hvor mange feil koder som tåles. Gjetting er først og fremst begrenset av at hver kode
+// tåler fem feil, og at det sendes høyst ti koder til en adresse i døgnet. Grensene her
+// stopper den som prøver mange adresser, eller samme adresse om og om igjen, fra samme
+// sted. Feil telles aldri på adressen alene: da kunne hvem som helst sperre en annens
+// innlogging ved å skrive inn ti feil koder, og riktig kode ville blitt avvist.
 const TOO_MANY_WRONG = 'For mange feil koder. Vent en stund før du prøver igjen.';
-const FAILURES_PER_ADDRESS = [{ max: 10, windowMs: HOUR_MS, message: TOO_MANY_WRONG }];
+const FAILURES_PER_ADDRESS_HERE = [{ max: 10, windowMs: HOUR_MS, message: TOO_MANY_WRONG }];
 const FAILURES_PER_IP = [{ max: 30, windowMs: HOUR_MS, message: TOO_MANY_WRONG }];
+
+const MAIL_UNAVAILABLE = 'Vi kan ikke sende e-post akkurat nå. Prøv igjen senere.';
 
 const NAME_RULE = { min: 1, max: 60, label: 'Navnet' };
 // Norsk rekkefølge (æ, ø, å sist), og «Familie 2» foran «Familie 10».
@@ -53,7 +58,7 @@ function userToApi(user) {
 }
 
 export default function register(router, services) {
-  const { db, config, log, limiter, sessions } = services;
+  const { db, config, log, limiter, mailBudget, sessions } = services;
   const otp = createOtp(services);
   services.onMaintenance(() => otp.purgeExpired());
 
@@ -69,16 +74,22 @@ export default function register(router, services) {
     log.warn('Ingen kan logge inn ennå: sett OWNER_EMAILS til din egen e-postadresse (eller SIGNUP_MODE=open).');
   }
 
-  /** Skal denne adressen få en kode? Med åpen registrering: alle. */
-  function isEligible(email) {
+  /**
+   * eligible: skal adressen få en kode? Med åpen registrering: alle.
+   * known: har adressen en konto, eller er den eier? Da kan koden også bruke den delen av
+   * e-postkvoten som er holdt av (mail/budget.js).
+   */
+  function classify(email) {
     // Spørringen kjøres alltid, så svartiden er den samme for alle slags adresser.
-    const { known } = db.get(
-      'SELECT EXISTS (SELECT 1 FROM users WHERE email = ?) OR EXISTS (SELECT 1 FROM invites WHERE email = ?) AS known',
+    const row = db.get(
+      'SELECT EXISTS (SELECT 1 FROM users WHERE email = ?) AS user, EXISTS (SELECT 1 FROM invites WHERE email = ?) AS invited',
       email,
       email,
     );
-    return config.signupMode === 'open' || owners.has(email) || known === 1;
+    const known = row.user === 1 || owners.has(email);
+    return { eligible: config.signupMode === 'open' || known || row.invited === 1, known };
   }
+  const isEligible = (email) => classify(email).eligible;
 
   /** Kaster 429 hvis en av grensene er nådd. Registrerer ingenting. */
   function assertWithin(kind, subject, limits) {
@@ -114,16 +125,36 @@ export default function register(router, services) {
     limiter.hit('code_request_ip', ctx.ip);
     limiter.hit('code_request', email);
 
-    let code = null;
-    if (isEligible(email)) {
-      // Nødbremsen: skulle alt annet svikte, sender vi likevel aldri mer enn dette i døgnet.
-      if (limiter.exceeded('mail', '*', { max: config.mail.dailyCap, windowMs: DAY_MS })) {
+    const { eligible, known } = classify(email);
+    // Nødbremsen: skulle alt annet svikte, sender vi likevel aldri mer enn MAIL_DAILY_CAP
+    // e-poster i døgnet. Er kvoten brukt opp, sier vi fra i stedet for å la noen vente på
+    // en kode som aldri kommer – og svarer likt for alle adresser, også dem som uansett
+    // ikke ville fått noen kode. Ellers ville svaret røpet hvem som er med.
+    if (mailBudget.exhausted()) {
+      if (eligible) {
         log.error(
-          `Nødbremsen for e-post slo inn: ${config.mail.dailyCap} e-poster er sendt det siste døgnet (MAIL_DAILY_CAP). ` +
+          `Nødbremsen for e-post slo inn: ${mailBudget.cap} e-poster er sendt det siste døgnet (MAIL_DAILY_CAP). ` +
             `Engangskoden til ${maskEmail(email)} ble ikke sendt.`,
         );
+      }
+      throw new HttpError(503, 'mail_unavailable', MAIL_UNAVAILABLE);
+    }
+
+    let code = null;
+    if (eligible) {
+      if (!mailBudget.allows({ known })) {
+        // Resten av døgnets kvote er holdt av til dem som allerede har konto.
+        log.error(
+          `Nødbremsen for e-post: det meste av MAIL_DAILY_CAP (${mailBudget.cap}) er brukt det siste døgnet. ` +
+            `Resten er holdt av til dem som allerede har konto, så engangskoden til ${maskEmail(email)} ble ikke sendt.`,
+        );
+        // Med åpen registrering får den som venter vite det, som når sendingen feiler. Så
+        // lenge det varer, viser svaret at adressen ikke har konto – en liten pris, og det
+        // skjer bare når noen har brukt opp det meste av kvoten. Med lukket registrering
+        // er svaret det samme som for alle andre adresser.
+        if (config.signupMode === 'open') throw new HttpError(503, 'mail_unavailable', MAIL_UNAVAILABLE);
       } else {
-        limiter.hit('mail', '*');
+        mailBudget.take();
         code = otp.issue(email);
         const sending = sendCode(email, code);
         if (config.signupMode === 'open') {
@@ -153,8 +184,10 @@ export default function register(router, services) {
     const email = normalizeEmail(body.email, 'email');
     if (typeof body.code !== 'string') throw new v.ValidationError('code', 'Skriv inn koden fra e-posten.');
 
+    // Adressen sammen med IP-adressen: andres feil fra andre steder sperrer ingen.
+    const here = `${email} ${ctx.ip}`;
     assertWithin('verify_fail_ip', ctx.ip, FAILURES_PER_IP);
-    assertWithin('verify_fail', email, FAILURES_PER_ADDRESS);
+    assertWithin('verify_fail', here, FAILURES_PER_ADDRESS_HERE);
 
     const now = ctx.now();
     const login = db.tx(() => {
@@ -186,11 +219,11 @@ export default function register(router, services) {
 
     if (!login) {
       limiter.hit('verify_fail_ip', ctx.ip);
-      limiter.hit('verify_fail', email);
+      limiter.hit('verify_fail', here);
       // Samme svar enten koden er feil, utløpt, brukt, brukt opp eller aldri sendt.
       throw new HttpError(400, 'invalid_code', 'Koden er feil eller utløpt. Sjekk koden, eller be om en ny.');
     }
-    limiter.reset('verify_fail', email);
+    limiter.reset('verify_fail', here);
 
     // Var nettleseren allerede logget inn (kanskje som en annen), avsluttes den
     // innloggingen: kjeksen byttes uansett ut nå.
@@ -202,16 +235,23 @@ export default function register(router, services) {
 
   // Kjeksen slettes i nettleseren, og nettleseren bes tømme mellomlageret sitt: bilder
   // og svar som ligger der, skal ikke bli igjen på en delt maskin.
+  //
+  // Utlogging krever ikke at innloggingen fortsatt gjelder. Den kan ha gått ut, eller være
+  // avsluttet med «Logg ut alle enheter» fra telefonen – og nettopp da skal «Logg ut» på
+  // den lånte maskinen likevel tømme mellomlageret for bilder. Svaret er det samme uansett.
   const loggedOut = () => empty({ 'set-cookie': sessions.clearCookie(), 'clear-site-data': '"cache"' });
 
-  router.post('/api/auth/logout', { access: 'user' }, (ctx) => {
-    sessions.destroy(ctx.session.tokenHash);
+  router.post('/api/auth/logout', { access: 'public' }, (ctx) => {
+    const auth = sessions.authenticate(ctx.req);
+    if (auth) sessions.destroy(auth.session.tokenHash);
     return loggedOut();
   });
 
   // «Logg ut overalt»: for den som har mistet en telefon eller logget inn på en lånt maskin.
-  router.post('/api/auth/logout-all', { access: 'user' }, (ctx) => {
-    sessions.destroyAllForUser(ctx.user.id);
+  // Uten gyldig innlogging her vet vi ikke hvem det gjelder: da logges bare denne ut.
+  router.post('/api/auth/logout-all', { access: 'public' }, (ctx) => {
+    const auth = sessions.authenticate(ctx.req);
+    if (auth) sessions.destroyAllForUser(auth.user.id);
     return loggedOut();
   });
 
@@ -229,6 +269,8 @@ export default function register(router, services) {
     return json({
       user: userToApi(ctx.user),
       families: families.map((row) => ({ id: row.id, name: row.name, role: row.role })),
+      // Invitasjoner som venter på at brukeren sier ja (se routes/families.js).
+      invites: invitesFor(db, ctx.user.email),
       canCreateFamily: canCreateFamily(config, ctx.user),
       dev: config.dev,
     });

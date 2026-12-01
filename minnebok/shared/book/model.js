@@ -283,13 +283,17 @@ export function childOrder(a, b) {
  * @param {object[]} entries minner slik API-et gir dem ({ id, type, date, text, note, childIds, media, favorite, createdAt })
  * @param {object[]} children barn ({ id, name, birthdate, color, archived, sort })
  * @param {number} [rev] teller klienten øker når minnene endres (til shouldComponentUpdate)
- * @returns {{ entries: Map<string, object>, children: Map<string, object>, rev: number }}
+ * @param {{ unresolved?: Iterable<string> }} [options] unresolved: minner som mangler, men
+ *   som ikke er bekreftet borte (de kunne ikke hentes, eller er ikke sjekket ennå). Plassene
+ *   deres er ikke «slettet» – de skal verken ryddes bort eller kalles slettet.
+ * @returns {{ entries: Map<string, object>, children: Map<string, object>, rev: number, unresolved: Set<string> }}
  */
-export function makeCtx(entries = [], children = [], rev = 0) {
+export function makeCtx(entries = [], children = [], rev = 0, { unresolved = [] } = {}) {
   return {
     entries: new Map((entries ?? []).map((entry) => [entry.id, entry])),
     children: new Map((children ?? []).map((child) => [child.id, child])),
     rev,
+    unresolved: new Set(unresolved ?? []),
   };
 }
 
@@ -391,7 +395,9 @@ export function quoteText(text) {
  * slettet minne, et fjernet bilde eller et slettet barn aldri kan velte en side.
  *
  *   { state: 'empty', kind, role? }                       tom plass (null), tom etikett eller minne uten tekst
- *   { state: 'stale', kind, reason: 'entry' | 'media' }   minnet er borte / bildet hører ikke lenger til minnet
+ *   { state: 'stale', kind, reason: 'entry' | 'media' | 'unresolved' }
+ *                                                         minnet er borte / bildet hører ikke lenger til
+ *                                                         minnet / minnet mangler, men er ikke bekreftet borte
  *   { state: 'ok', kind: 'photo', entry, media, crop, caption, meta, show }
  *   { state: 'ok', kind: 'text', type, size, main, note, meta, childColor, entry, show }
  *   { state: 'ok', kind: 'label', role, text }
@@ -414,7 +420,7 @@ export function resolveSlot(doc, page, i, ctx) {
 
   if (item === null) return { state: 'empty', kind: slot.kind };
   const entry = entryOf(ctx, item.entryId);
-  if (!entry) return { state: 'stale', kind: slot.kind, reason: 'entry' };
+  if (!entry) return { state: 'stale', kind: slot.kind, reason: ctx?.unresolved?.has(item.entryId) ? 'unresolved' : 'entry' };
   const show = showOf(doc, item);
 
   if (slot.kind === 'photo') {
@@ -603,12 +609,17 @@ export function trayUnits(doc, ctx) {
   return { photos, texts };
 }
 
-/** Adressene til alle ting som peker på noe som ikke finnes lenger: [{ pageId, slot }]. */
+/**
+ * Adressene til alle ting som peker på noe som ikke finnes lenger: [{ pageId, slot }].
+ * Et minne som bare ikke kunne hentes (nettet), er ikke med: det skal aldri ryddes bort.
+ */
 export function findStale(doc, ctx) {
   const out = [];
   for (const page of doc.pages) {
     page.items.forEach((item, slot) => {
-      if (item && resolveSlot(doc, page, slot, ctx).state === 'stale') out.push({ pageId: page.id, slot });
+      if (!item) return;
+      const r = resolveSlot(doc, page, slot, ctx);
+      if (r.state === 'stale' && r.reason !== 'unresolved') out.push({ pageId: page.id, slot });
     });
   }
   return out;
@@ -616,6 +627,9 @@ export function findStale(doc, ctx) {
 
 export const LINT_SEVERITY = Object.freeze({
   stale: 'error',
+  unresolved: 'error',
+  moved: 'warn',
+  'no-photo': 'info', // 'warn' når boka har bilder å velge mellom
   'low-res': 'warn', // 'error' under 100 ppi
   'text-overflow': 'warn', // meldes av tegnekoden, som er den som måler tekst
   'empty-slot': 'info',
@@ -629,12 +643,20 @@ export function lintMessage(warning) {
   switch (warning?.code) {
     case 'stale':
       return 'Minnet er slettet.';
+    case 'unresolved':
+      return 'Fikk ikke hentet minnet. Sjekk at du er på nett.';
+    case 'moved':
+      return `Minnet er flyttet til ${warning.year}.`;
     case 'low-res':
       return `Bildet kan bli uskarpt i denne størrelsen (ca. ${warning.ppi} ppi). Velg en mindre plass eller zoom ut.`;
     case 'text-overflow':
       return 'Teksten får ikke plass. Kort den ned eller velg en mal med større tekstfelt.';
     case 'empty-slot':
       return 'Tom plass – blir blank i boka.';
+    case 'no-photo':
+      return warning.template === 'child'
+        ? 'Barnesiden har ikke bilde, så navnet står alene midt på siden. Legg til et bilde om du vil.'
+        : 'Forsiden har ikke bilde, så tittelen står alene midt på siden. Legg til et bilde om du vil.';
     case 'empty-page':
       return 'Tom side – blir blank i boka.';
     case 'duplicate':
@@ -652,8 +674,9 @@ const DUPLICATE_EXEMPT = ['cover', 'back', 'child'];
 /**
  * Ting som bør ses på før utskrift. Ingenting her stopper utskriften.
  * Hver advarsel: { code, severity, message, page?, pageId?, slot?, … } der `page` er
- * sidens indeks (0-basert). Ekstra felter: stale → reason; low-res → ppi;
- * duplicate → otherPage, otherPageId. Bokas egne advarsler kommer først, så side for side.
+ * sidens indeks (0-basert). Ekstra felter: stale → reason; low-res → ppi; moved → year
+ * (minnet har fått dato i et annet år enn boka); duplicate → otherPage, otherPageId. Bokas
+ * egne advarsler kommer først, så side for side.
  */
 export function lint(doc, ctx) {
   const out = [];
@@ -677,6 +700,9 @@ export function lint(doc, ctx) {
   });
 
   const format = formatOf(doc.format);
+  // Forsiden og barnesidene kan stå uten bilde (teksten flyttes til midten). Har boka bilder
+  // å velge mellom, er det verdt et spørsmål; har familien bare sitater, er det ikke noe å rette.
+  const hasPhotos = scopeEntries(doc, ctx).some((entry) => mediaOf(entry).length > 0);
   doc.pages.forEach((page, index) => {
     const template = templateOf(page.template);
     if (!template || template.id === 'blank') return;
@@ -690,10 +716,18 @@ export function lint(doc, ctx) {
     template.slots.forEach((slotDef, slot) => {
       const r = resolved[slot];
       if (r.state === 'stale') {
-        add('stale', { ...at, slot, reason: r.reason });
+        add(r.reason === 'unresolved' ? 'unresolved' : 'stale', { ...at, slot, reason: r.reason });
+      } else if (r.state === 'empty' && slotDef.kind === 'photo' && template.bare) {
+        add('no-photo', { ...at, slot, template: template.id }, hasPhotos ? 'warn' : 'info');
       } else if (r.state === 'empty' && slotDef.kind !== 'label') {
         add('empty-slot', { ...at, slot });
-      } else if (r.state === 'ok' && r.kind === 'photo' && format) {
+      }
+      // Minnet har fått en dato i et annet år (en skrivefeil rettet i tidslinja). Det er
+      // ikke slettet, men hører kanskje ikke hjemme i boka lenger: brukeren bestemmer.
+      if (r.state === 'ok' && r.entry && typeof r.entry.date === 'string' && yearOf(r.entry.date) !== doc.year) {
+        add('moved', { ...at, slot, year: yearOf(r.entry.date) });
+      }
+      if (r.state === 'ok' && r.kind === 'photo' && format) {
         const box = slotRectMm(template, slot, format, side);
         const ppi = effectivePpi(r.media.width, r.media.height, box.w, box.h, r.crop.z);
         if (ppi > 0 && ppi < LOW_RES_WARN_PPI) {

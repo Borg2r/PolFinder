@@ -10,7 +10,7 @@ import {
   resolveSlot, scopeEntries, showOf, summarize, trayUnits, usedRefs, validateDoc, variantScale, ZOOM_STEPS,
 } from '../shared/book/model.js';
 import { apply, applyAll } from '../shared/book/ops.js';
-import { TEMPLATE_BY_ID } from '../shared/book/templates.js';
+import { isBarePage, slotRect, TEMPLATE_BY_ID } from '../shared/book/templates.js';
 import { makeBook, mulberry32, opGenerator } from './book-fixtures.js';
 
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -865,7 +865,7 @@ test('lint: foreldede ting, tomme plasser, tomme sider og oddetall sider', () =>
   const warnings = lint(doc, family());
   const brief = warnings.map((w) => [w.code, w.severity, w.page ?? null, w.slot ?? null]);
   assert.deepEqual(brief, [
-    ['empty-slot', 'info', 0, 0], // forsiden uten bilde
+    ['no-photo', 'warn', 0, 0], // forsiden uten bilde – og boka har bilder å velge mellom
     ['stale', 'error', 1, 0],
     ['empty-slot', 'info', 1, 1],
     ['empty-page', 'info', 2, null],
@@ -886,6 +886,62 @@ test('lint: foreldede ting, tomme plasser, tomme sider og oddetall sider', () =>
     code: 'odd-pages', severity: 'warn', message: 'Boka har et oddetall sider. Legg til eller fjern en side før utskrift.',
   });
   assert.ok(!codes(lint(doc, family())).includes('odd-pages'));
+});
+
+test('lint: et minne som ikke kunne hentes, er ikke «slettet» – og et som har fått dato i et annet år, meldes som flyttet', () => {
+  const doc = book([
+    { template: 'p1', items: [{ entryId: id(999), mediaId: id(998) }] },
+    { template: 'p1', items: [photoItem(OTHER_YEAR)] },
+    { template: 't1', items: [{ entryId: id(997) }] },
+    { template: 'blank', items: [] },
+  ]);
+  // id(999) kunne ikke hentes (nettet), id(997) er bekreftet borte. OTHER_YEAR er fra 2025.
+  const ctx = makeCtx([PHOTO, OTHER_YEAR], [EMMA], 1, { unresolved: [id(999)] });
+  const warnings = lint(doc, ctx).filter((w) => !w.code.startsWith('empty') && w.code !== 'no-photo');
+  assert.deepEqual(warnings.map((w) => [w.code, w.severity, w.page, w.slot]), [
+    ['unresolved', 'error', 1, 0],
+    ['moved', 'warn', 2, 0],
+    ['stale', 'error', 3, 0],
+  ]);
+  assert.equal(warnings[0].message, 'Fikk ikke hentet minnet. Sjekk at du er på nett.');
+  assert.equal(warnings[1].message, 'Minnet er flyttet til 2025.');
+  assert.equal(warnings[1].year, 2025);
+  assert.equal(resolveSlot(doc, doc.pages[1], 0, ctx).reason, 'unresolved');
+  // «Rydd opp» tar bare det som er bekreftet borte – aldri det flyttede eller det som ikke kunne hentes.
+  assert.deepEqual(findStale(doc, ctx), [{ pageId: 'page002', slot: 0 }]);
+  // Uten noe uavklart er begge foreldet, som før.
+  assert.equal(findStale(doc, makeCtx([PHOTO, OTHER_YEAR], [EMMA])).length, 2);
+});
+
+test('forside og barneside uten bilde: teksten står midt på siden, og lint spør bare når det finnes bilder', () => {
+  const doc = validateDoc({
+    year: 2026,
+    pages: [
+      { id: 'cover00', template: 'cover', items: [null, { text: 'Året vårt' }, { text: 'Emma' }] },
+      { id: 'child00', template: 'child', items: [null, { text: 'Emma' }, { text: '' }] },
+      { id: 'child01', template: 'child', items: [photoItem(PHOTO), { text: 'Noah' }, { text: '' }] },
+      { id: 'back000', template: 'back', items: [null, { text: '2026' }] },
+    ],
+  });
+  const [cover, bareChild, child, back] = doc.pages;
+  assert.equal(isBarePage(cover), true);
+  assert.equal(isBarePage(bareChild), true);
+  assert.equal(isBarePage(child), false);
+  assert.equal(isBarePage(back), false, 'baksiden har ingen egen utgave uten bilde');
+  // Tittelen flytter opp til midten; uten «bare» står den under den store bildeplassen.
+  const title = slotRect('cover', 1, 'sq21', 'none', { bare: true });
+  const normal = slotRect('cover', 1, 'sq21');
+  assert.ok(title.y < normal.y - 5 && title.y > 20, JSON.stringify([title, normal]));
+  assert.ok(slotRect('cover', 0, 'sq21', 'none', { bare: true }).h < slotRect('cover', 0, 'sq21').h / 2);
+
+  const withPhotos = lint(doc, family()).filter((w) => w.code === 'no-photo');
+  assert.deepEqual(withPhotos.map((w) => [w.page, w.severity]), [[0, 'warn'], [1, 'warn']]);
+  assert.match(withPhotos[0].message, /^Forsiden har ikke bilde/);
+  assert.match(withPhotos[1].message, /^Barnesiden har ikke bilde/);
+  // Bare sitater og milepæler: ingenting å legge til, så det er bare til informasjon.
+  const quotesOnly = lint(doc, makeCtx([MILESTONE, UNTAGGED], [EMMA, NOAH])).filter((w) => w.code === 'no-photo');
+  assert.deepEqual(quotesOnly.map((w) => w.severity), ['info', 'info']);
+  assert.ok(!lint(doc, family()).some((w) => w.code === 'empty-slot' && w.page < 2));
 });
 
 test('lint: samme bilde på to sider meldes begge steder – men ikke for forside, bakside og barnesider', () => {

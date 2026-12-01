@@ -81,11 +81,12 @@ disk**. GitHub Pages holder ikke: der finnes ingen tjener og ingen database.
    | `OWNER_EMAILS` | Adressene som får logge inn først og opprette minneboka. Kommaseparert |
    | `SIGNUP_MODE` | `invite` (standard): bare eiere og de som er lagt til, får kode. `open`: alle |
    | `MAIL_PROVIDER`, `MAIL_FROM` | Hvordan e-post sendes, og avsenderen (se under) |
-   | `DATA_DIR` | Mappa for database og bilder |
+   | `DATA_DIR` | Mappa for database og bilder. Standard er `/data` i Docker-bildet og `./data` ellers |
    | `TRUST_PROXY` | Antall proxyer foran tjeneren, vanligvis `1` |
 
    Tjeneren nekter å starte med ugyldig oppsett og sier hva som er galt. Den starter heller
-   ikke i produksjon med `MAIL_PROVIDER=console` eller utviklingsmodus slått på.
+   ikke i produksjon uten `PUBLIC_URL`, med `MAIL_PROVIDER=console` eller med
+   utviklingsmodus slått på.
 
 2. **E-post.** Engangskoden må fram, ellers kan ingen logge inn.
    - `MAIL_PROVIDER=smtp` virker med de fleste e-posttjenester (din egen, eller en
@@ -97,8 +98,11 @@ disk**. GitHub Pages holder ikke: der finnes ingen tjener og ingen database.
    - Sett opp SPF, DKIM og DMARC for avsenderdomenet hos leverandøren. Ellers havner
      kodene i søppelposten.
    - Ved oppstart prøver tjeneren e-postoppsettet. Gikk det bra, står det
-     «E-post: forbindelsen til smtp-tjeneren virker.» i loggen. `MAIL_DAILY_CAP` (standard
-     500) er en nødbrems for hvor mange e-poster som sendes i døgnet.
+     «E-post: forbindelsen til smtp-tjeneren virker.» i loggen.
+   - `MAIL_DAILY_CAP` (standard 500) er en nødbrems for hvor mange e-poster som sendes i
+     døgnet, engangskoder og invitasjoner sammen. En femtedel er holdt av til engangskoder
+     for dem som allerede har konto, så de kan logge inn selv om noen har brukt opp
+     resten. Er hele kvoten brukt, får den som ber om kode beskjed om å prøve igjen senere.
 
    SMTP-klienten og Resend-oppsettet er testet mot en lokal testtjener og et etterlignet
    API, ikke mot en ekte leverandør. Sjekk loggen første gang.
@@ -128,23 +132,33 @@ Alt ligger i `DATA_DIR`: `minnebok.db` (databasen), `media/` (bildene) og `secre
 (nøkkelen engangskodene signeres med). Databasen kan kopieres trygt mens tjeneren kjører:
 
 ```sh
-docker exec minnebok node -e "new (require('node:sqlite').DatabaseSync)('/data/minnebok.db').exec(\"VACUUM INTO '/data/kopi.db'\")"
+docker exec minnebok node --disable-warning=ExperimentalWarning server/backup.js
+# uten Docker: npm run backup
 ```
 
-Ta deretter med `kopi.db`, `media/` og `secret` i sikkerhetskopien. En kopi av bare
+Kommandoen lager `kopi.db` i `DATA_DIR` og erstatter kopien fra forrige gang, så den kan
+kjøres hver natt. Går noe galt, avslutter den med en feilkode og lar den forrige kopien
+stå. Ta deretter med `kopi.db`, `media/` og `secret` i sikkerhetskopien. En kopi av bare
 databasefila mens tjeneren skriver, kan bli ødelagt.
 
 ## Personvern
 
 - Appen er privat. Med `SIGNUP_MODE=invite` får bare kjente adresser kode, og svaret er det
   samme for alle adresser. Innloggingen røper derfor ikke hvem som er med.
+- Med `SIGNUP_MODE=open` kan hvem som helst lage en minnebok og invitere. En som allerede
+  har konto, blir da ikke lagt til av andre: invitasjonen venter til personen selv sier ja
+  eller logger inn med kode, og den som inviterer, får samme svar som for en ukjent adresse.
 - Bilder og minner vises bare til medlemmer av familien. Tjenestearbeideren lagrer aldri
-  svar fra API-et på enheten, og utlogging ber nettleseren tømme mellomlageret.
+  svar fra API-et på enheten, og utlogging ber nettleseren tømme mellomlageret – også når
+  innloggingen på enheten alt var avsluttet (f.eks. med «Logg ut alle enheter» fra en annen).
 - Ingen data sendes til andre enn e-postleverandøren, og den får bare adressen og koden
   eller invitasjonen.
 - Loggen viser aldri hele e-postadresser, koder eller innloggingsnøkler.
 - Sletter en eier minneboka, slettes alt, også bildefilene. Slettede minner kan angres i
   30 dager før de fjernes for godt.
+- Et bilde som er lastet opp, men aldri kommet med i et minne (utboksen fikk ikke sendt
+  minnet), slettes etter 30 dager. Et bilde som er tatt ut av et minne eller ikke lenger er
+  profilbilde, slettes et døgn etter.
 
 ## Tester
 

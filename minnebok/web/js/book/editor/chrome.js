@@ -78,6 +78,39 @@ export function replaceQuestion({ name, self }) {
   };
 }
 
+/** «i går», «for 3 dager siden», «for 20 minutter siden» – når den ulagrede kopien ble skrevet. */
+export function sinceText(at, now = Date.now()) {
+  if (!at) return 'for en stund siden';
+  const minutes = Math.max(1, Math.round((now - at) / 60_000));
+  if (minutes < 60) return minutes === 1 ? 'for et minutt siden' : `for ${minutes} minutter siden`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return hours === 1 ? 'for en time siden' : `for ${hours} timer siden`;
+  const days = Math.round(hours / 24);
+  if (days === 1) return 'i går';
+  if (days < 14) return `for ${days} dager siden`;
+  return `for ${Math.round(days / 7)} uker siden`;
+}
+
+/**
+ * Spørsmålet når boka åpnes med ulagrede endringer fra sist, og andre har lagret boka
+ * siden på en måte som gjør at de ikke kan flettes inn uten at noe går tapt.
+ */
+export function restoreQuestion({ name, self, at, replaced, lost }, now = Date.now()) {
+  const since = self ? 'Boka er lagret fra et annet vindu siden.' : `${name} har endret boka siden.`;
+  const what = replaced
+    ? 'Endringene dine er et nytt forslag for hele boka, og det vil erstatte sidene slik de er nå.'
+    : lost > 0
+      ? `${lost === 1 ? 'Én av endringene dine' : `${lost} av endringene dine`} passer ikke lenger inn.`
+      : 'Se over boka etterpå, så alt står slik du vil.';
+  return {
+    title: 'Hente fram endringer som ikke ble lagret?',
+    text: `Du endret boka ${sinceText(at, now)}, men det ble ikke lagret. ${since} ${what}`,
+    confirmLabel: 'Hent fram mine',
+    cancelLabel: 'Behold boka slik den er',
+    danger: Boolean(replaced),
+  };
+}
+
 /** Én setning om flettingen: hvem, og at ingenting er borte (eller hva som ikke kom med). */
 export function mergeMessage({ name, self, lost }) {
   const who = self ? 'Boka ble også endret i et annet vindu' : `${name} endret boka mens du jobbet`;
@@ -94,7 +127,7 @@ export function Banners({ ed }) {
       <${Banner}
         key="error"
         tone="danger"
-        action=${html`<${Button} size="sm" onClick=${() => ed.session.flush()}>Prøv igjen<//>`}
+        action=${html`<${Button} size="sm" onClick=${() => (ed.session.retry ?? ed.session.flush).call(ed.session)}>Prøv igjen<//>`}
       >
         ${state.error} Endringene ligger trygt på denne enheten.
       <//>

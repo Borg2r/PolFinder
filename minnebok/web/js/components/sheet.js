@@ -45,8 +45,9 @@ export function Sheet({
     const unlock = lockPage();
     const release = trapFocus(panelRef.current);
     return () => {
-      release();
+      // Lås opp først: fokus kan ikke gis tilbake til en knapp i en sperret (inert) side.
       unlock();
+      release();
     };
   }, []);
 

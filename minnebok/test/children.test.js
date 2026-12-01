@@ -546,11 +546,18 @@ test('slette barn: profilen forsvinner for godt, minnene blir stående uten merk
   assert.deepEqual((await bestemor.get(`${base}/entries?childId=${emma.id}`)).body.entries, []);
 
   // Det slettede barnet kan verken endres, slettes en gang til eller merkes på nye minner.
+  // Et minne som ble skrevet før barnet ble slettet (og sendes nå), lagres uten merket.
   refused(await kari.patch(`${base}/children/${emma.id}`, { name: 'Emma' }), 404, 'not_found');
   refused(await kari.del(`${base}/children/${emma.id}`), 404, 'not_found');
-  invalid(await kari.put(`${base}/entries/${newId()}`, { type: 'quote', date: '2026-06-03', text: 'Hei', childIds: [emma.id] }), 'childIds');
-  // Profilbildet er nå et løst bilde uten eier (og ryddes bort av seg selv senere).
-  assert.equal(app.db.get('SELECT entry_id FROM media WHERE id = ?', avatar).entry_id, null);
+  const late = await kari.put(`${base}/entries/${newId()}`, { type: 'quote', date: '2026-06-03', text: 'Hei', childIds: [emma.id, noah.id] });
+  assert.equal(late.status, 201);
+  assert.deepEqual(late.body.entry.childIds, [noah.id]);
+  assert.equal(app.db.get('SELECT COUNT(*) AS n FROM entry_children WHERE child_id = ?', emma.id).n, 0);
+  // Profilbildet er nå et løst bilde uten eier, tatt ut av bruk nå (og ryddes bort et døgn senere).
+  assert.deepEqual(app.db.get('SELECT entry_id, detached_at FROM media WHERE id = ?', avatar), {
+    entry_id: null,
+    detached_at: app.clock.now(),
+  });
 });
 
 // ---------- På tvers av familier ----------

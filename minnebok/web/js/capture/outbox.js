@@ -4,7 +4,13 @@
 //
 // Rekkefølgen for ett minne: hver bildeutgave lastes opp (og hukes av, så en avbrutt
 // sending fortsetter der den slapp), deretter selve minnet. Alt er trygt å gjenta:
-// ID-ene er laget i nettleseren, og tjeneren tar imot samme PUT flere ganger.
+// ID-ene er laget i nettleseren, og tjeneren tar imot samme PUT flere ganger. Minnet
+// sendes som «nytt» (createOnly): kom et tidligere forsøk fram, og noen har endret eller
+// slettet minnet siden, blir det stående slik de gjorde det.
+//
+// Tjeneren rydder bort bilder som aldri ble brukt i et minne etter en stund. Har
+// telefonen ventet lenger enn det, svarer tjeneren «media_missing» med hvilke bilder det
+// gjelder, og de lastes opp på nytt herfra – bildene ligger fortsatt på enheten.
 //
 // Denne fila er ren logikk. Lager, API, klokke og låser kommer utenfra, så køen kan
 // testes i Node uten nettleser. Koblingen til appen står i pending.js.
@@ -75,10 +81,13 @@ export function createMemoryStorage() {
  * Pakker inn det egentlige lageret: svikter det (ingen IndexedDB, full disk), havner
  * det nye i minnet i stedet. Minnet overlever ikke en omlasting, men det er bedre enn
  * å nekte brukeren å lagre.
+ *
+ * En feil gjør ikke lageret «ødelagt» for alltid: neste skriving prøver det egentlige
+ * lageret igjen. IndexedDB svikter ofte bare et øyeblikk (en forbindelse nettleseren
+ * stengte mens appen lå i bakgrunnen), og da skal nye minner tåle en omlasting igjen.
  */
 function resilient(primary) {
   const memory = createMemoryStorage();
-  let broken = !primary;
   // Lesing prøver alltid det egentlige lageret: det som ble lagret før det sviktet
   // (full disk) ligger der fortsatt og skal ikke bli borte.
   const fromPrimary = async (name, args, fallback) => {
@@ -90,11 +99,11 @@ function resilient(primary) {
     }
   };
   const write = async (name, args) => {
-    if (!broken) {
+    if (primary) {
       try {
         return await primary[name](...args);
       } catch {
-        broken = true;
+        // Faller gjennom til minnet – for denne skrivingen.
       }
     }
     return memory[name](...args);
@@ -102,12 +111,18 @@ function resilient(primary) {
   return {
     /** Sant når noe ligger bare i minnet og vil forsvinne om siden lastes på nytt. */
     isVolatile: (id) => memory.items.has(id),
+    /**
+     * Alt som ligger lagret. `complete` er false når det egentlige lageret ikke kunne
+     * leses: da vet vi ikke hva som mangler der, bare hva som finnes i minnet.
+     */
     async all() {
       const kept = await fromPrimary('all', [], null);
-      if (kept === null) broken = true;
       const volatile = await memory.all();
       const seen = new Set(volatile.map((item) => item.id));
-      return [...(kept ?? []).filter((item) => !seen.has(item.id)), ...volatile];
+      return {
+        items: [...(kept ?? []).filter((item) => !seen.has(item.id)), ...volatile],
+        complete: kept !== null || !primary,
+      };
     },
     put: (item) => (memory.items.has(item.id) ? memory.put(item) : write('put', [item])),
     putBlob: (key, buffer) => write('putBlob', [key, buffer]),
@@ -259,11 +274,14 @@ export function createOutbox({
     // Bare det som var trygt lagret FØR vi leste kan sies å mangle etterpå. Det som
     // legges til mens lesingen pågår, står ikke i svaret – og er likevel ikke borte.
     const settled = new Set([...items.keys()].filter((id) => !saving.has(id)));
-    const stored = (await store.all()).filter((item) => !gone.has(item.id));
+    const read = await store.all();
+    const stored = read.items.filter((item) => !gone.has(item.id));
     const known = new Set(stored.map((item) => item.id));
     let changed = false;
     for (const item of [...items.values()]) {
-      if (known.has(item.id) || !settled.has(item.id)) continue;
+      // Bare en lesing som lyktes, kan si at noe mangler. En lesefeil betyr «vet ikke»,
+      // ikke «sendt fra en annen fane» – ellers forsvant hele køen ved ett hikk.
+      if (!read.complete || known.has(item.id) || !settled.has(item.id)) continue;
       // Borte fra lageret: sendt eller forkastet i en annen fane.
       items.delete(item.id);
       gone.add(item.id);
@@ -348,27 +366,56 @@ export function createOutbox({
     return view(item);
   }
 
+  /** Laster opp det som mangler av bildene. false: minnet ble forkastet underveis. */
+  async function upload(item) {
+    for (const media of item.media) {
+      for (const variant of VARIANTS) {
+        if (media.done[variant]) continue;
+        const buffer = await store.getBlob(blobKey(media.id, variant));
+        if (!buffer) throw Object.assign(new Error(LOST_IMAGE), { code: 'lost_image' });
+        await api.uploadMedia(item.familyId, media.id, variant, new Blob([buffer], { type: 'image/jpeg' }), {
+          takenAt: media.takenAt ?? undefined,
+        });
+        // Forkastet mens bildet var underveis: ikke gjør mer.
+        if (!items.has(item.id)) return false;
+        media.done[variant] = true;
+        await persist(item);
+      }
+    }
+    return true;
+  }
+
+  /** Bildene tjeneren sier mangler (eller alle), skal lastes opp på nytt. */
+  function forgetUploads(item, ids) {
+    const missing = Array.isArray(ids) && ids.length > 0 ? new Set(ids) : null;
+    for (const media of item.media) {
+      if (!missing || missing.has(media.id)) media.done = {};
+    }
+  }
+
+  async function putEntry(item) {
+    const { id: _id, ...body } = item.entry;
+    return api.putEntry(item.familyId, item.id, { ...body, mediaIds: item.media.map((media) => media.id), createOnly: true });
+  }
+
   async function send(item) {
     item.status = 'sending';
     item.error = null;
     emit();
     try {
-      for (const media of item.media) {
-        for (const variant of VARIANTS) {
-          if (media.done[variant]) continue;
-          const buffer = await store.getBlob(blobKey(media.id, variant));
-          if (!buffer) throw Object.assign(new Error(LOST_IMAGE), { code: 'lost_image' });
-          await api.uploadMedia(item.familyId, media.id, variant, new Blob([buffer], { type: 'image/jpeg' }), {
-            takenAt: media.takenAt ?? undefined,
-          });
-          // Forkastet mens bildet var underveis: ikke gjør mer.
-          if (!items.has(item.id)) return 'gone';
-          media.done[variant] = true;
-          await persist(item);
-        }
+      if (!(await upload(item))) return 'gone';
+      let result;
+      try {
+        result = await putEntry(item);
+      } catch (error) {
+        // Bildene er ryddet bort hos tjeneren fordi minnet ventet for lenge. De ligger her
+        // ennå: last dem opp på nytt og prøv én gang til med en gang.
+        if (error?.code !== 'media_missing' || !items.has(item.id)) throw error;
+        forgetUploads(item, error.extra?.missing);
+        await persist(item);
+        if (!(await upload(item))) return 'gone';
+        result = await putEntry(item);
       }
-      const { id: _id, ...body } = item.entry;
-      const result = await api.putEntry(item.familyId, item.id, { ...body, mediaIds: item.media.map((media) => media.id) });
       if (!items.has(item.id)) return 'gone';
       const sent = view(item);
       await removeItem(item);
@@ -498,6 +545,9 @@ export function createOutbox({
     item.error = null;
     item.attempts = 0;
     item.nextAttemptAt = 0;
+    // Alt sendes på nytt, også bilder som var lastet opp: tjeneren kan ha ryddet dem bort
+    // i mellomtiden, og da ville samme svar komme tilbake hver gang.
+    forgetUploads(item, null);
     emit();
     await persist(item).catch(() => {});
     await flush();
@@ -511,6 +561,31 @@ export function createOutbox({
     emit();
   }
 
+  /**
+   * Det som venter for en bruker (og det uten eier), etter en fersk lesing av lageret:
+   * en annen fane kan ha lagt til noe.
+   */
+  async function pendingFor(userId) {
+    await ready;
+    await sync().catch(() => {});
+    return list().filter((item) => !item.userId || item.userId === userId);
+  }
+
+  /**
+   * Utlogging: alt brukeren har i køen (tekst og bilder) slettes fra enheten. Det som
+   * tilhører andre som har vært logget inn her, blir liggende og venter på dem.
+   * @returns {Promise<number>} hvor mange minner som ble slettet
+   */
+  async function discardFor(userId) {
+    const doomed = await pendingFor(userId);
+    for (const { id } of doomed) {
+      const item = items.get(id);
+      if (item) await removeItem(item).catch(() => {});
+    }
+    if (doomed.length > 0) emit();
+    return doomed.length;
+  }
+
   return {
     ready,
     add,
@@ -520,6 +595,8 @@ export function createOutbox({
     resume,
     retry,
     discard,
+    pendingFor,
+    discardFor,
     /** Venter køen på at brukeren logger inn? */
     isPaused: () => paused,
     /** Ligger minnet bare i minnet (IndexedDB sviktet)? Da tåler det ikke at siden lastes på nytt. */

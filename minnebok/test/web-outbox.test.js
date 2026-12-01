@@ -145,8 +145,10 @@ test('sender hver bildeutgave og så minnet, og rydder opp etterpå', async () =
   assert.equal(upload.type, 'image/jpeg');
   assert.equal(upload.size, 10);
   assert.equal(upload.takenAt, '2026-05-17T10:22:31');
+  // Sendes som et nytt minne: kom et tidligere forsøk fram, skal det ikke overskrive noe.
   assert.deepEqual(api.calls.at(-1).body, {
     type: 'photo', date: '2026-05-17', text: 'På stranda', note: '', childIds: ['c1'], favorite: true, mediaIds: ['m1', 'm2'],
+    createOnly: true,
   });
 
   assert.equal(sent.length, 1);
@@ -243,6 +245,62 @@ test('en avbrutt opplasting fortsetter der den slapp', async () => {
   await timers.run();
   await outbox.flush();
   assert.deepEqual(api.ops(), ['m1/full', `entry:${entry.id}`], 'det som var ferdig, sendes ikke på nytt');
+  assert.deepEqual(outbox.list(), []);
+});
+
+const mediaMissing = (missing) =>
+  Object.assign(apiError(409, 'Et av bildene mangler eller er ikke ferdig lastet opp.', 'media_missing'), {
+    field: 'mediaIds',
+    extra: { missing },
+  });
+
+test('bilder tjeneren har ryddet bort mens minnet ventet, lastes opp på nytt fra enheten', async () => {
+  const { outbox, api, clock, timers, storage } = rig();
+  // Alle bildene kom fram, men telefonen ble låst før selve minnet ble sendt.
+  api.decide = (call) => (call.op === 'entry' ? NETWORK() : null);
+  const entry = quote({ type: 'photo', text: 'Hytta' });
+  await outbox.add({ familyId: FAMILY, userId: KARI, entry, media: [photo('m1'), photo('m2')] });
+  await outbox.flush();
+  assert.equal(outbox.list()[0].status, 'pending');
+  assert.deepEqual(storage.items.get(entry.id).media.map((m) => Object.keys(m.done).length), [3, 3]);
+
+  // Et par uker senere har tjeneren ryddet bort det første bildet (det andre var nettopp
+  // lastet opp på nytt fra en annen fane, f.eks.). Svaret sier hvilket som mangler.
+  api.calls.length = 0;
+  let refused = false;
+  api.decide = (call) => {
+    if (call.op === 'entry' && !refused) {
+      refused = true;
+      return mediaMissing(['m1']);
+    }
+    return null;
+  };
+  clock.now += 14 * 24 * 60 * 60 * 1000;
+  await timers.run();
+  await outbox.kick();
+  assert.deepEqual(api.ops(), [`entry:${entry.id}`, 'm1/thumb', 'm1/medium', 'm1/full', `entry:${entry.id}`]);
+  assert.deepEqual(outbox.list(), [], 'sendt – ikke «failed»');
+  assert.equal(storage.blobs.size, 0);
+});
+
+test('mangler bildene fortsatt etter ny opplasting, gir det «failed» – og Prøv igjen laster opp alt på nytt', async () => {
+  const { outbox, api } = rig();
+  let answers = [mediaMissing(['m1']), mediaMissing(['m1'])];
+  api.decide = (call) => (call.op === 'entry' ? (answers.shift() ?? null) : null);
+  const entry = quote({ type: 'photo', text: '' });
+  await outbox.add({ familyId: FAMILY, userId: KARI, entry, media: [photo('m1')] });
+  await outbox.flush();
+  // Én ny opplasting med en gang, ikke flere: noe annet er galt, og brukeren får vite det.
+  assert.deepEqual(api.ops(), ['m1/thumb', 'm1/medium', 'm1/full', `entry:${entry.id}`, 'm1/thumb', 'm1/medium', 'm1/full', `entry:${entry.id}`]);
+  const [item] = outbox.list();
+  assert.equal(item.status, 'failed');
+  assert.equal(item.error, 'Et av bildene mangler eller er ikke ferdig lastet opp.');
+
+  // Prøv igjen: alle utgavene sendes på nytt, ikke bare minnet.
+  api.calls.length = 0;
+  answers = [];
+  await outbox.retry(entry.id);
+  assert.deepEqual(api.ops(), ['m1/thumb', 'm1/medium', 'm1/full', `entry:${entry.id}`]);
   assert.deepEqual(outbox.list(), []);
 });
 
@@ -617,4 +675,75 @@ test('en forhåndsvisning skjemaet alt har laget, vises fra første øyeblikk og
   await outbox.kick();
   await timers.run((timer) => timer.ms === 10_000);
   assert.deepEqual(revoked, ['blob:test/fra-skjemaet']);
+});
+
+test('én lesefeil i lageret tømmer ikke køen: minnene vises og sendes fortsatt', async () => {
+  const inner = createMemoryStorage();
+  let failReads = false;
+  const storage = {
+    ...inner,
+    async all() {
+      if (failReads) throw new Error('InvalidStateError: The database connection is closing.');
+      return inner.all();
+    },
+  };
+  const { outbox, api } = rig({ storage });
+  const sent = [];
+  outbox.onSent((entry, item) => sent.push(item.id));
+  api.decide = () => NETWORK();
+  const entry = quote();
+  await outbox.add({ familyId: FAMILY, userId: KARI, entry });
+  await outbox.flush();
+  failReads = true;
+  await outbox.kick();
+  failReads = false;
+  assert.deepEqual(outbox.list().map((item) => item.id), [entry.id], 'minnet står fortsatt i lista');
+  assert.deepEqual(sent, [], 'ingen tror det er sendt');
+  api.decide = null;
+  await outbox.kick();
+  assert.ok(api.entries.has(entry.id), 'og det sendes når nettet er tilbake');
+  assert.deepEqual(outbox.list(), []);
+});
+
+test('lageret prøves igjen etter en skrivefeil: bare minnet som kom under feilen, ligger i minnet', async () => {
+  const inner = createMemoryStorage();
+  let failWrites = true;
+  const storage = {
+    ...inner,
+    async put(item) {
+      if (failWrites) throw new Error('UnknownError');
+      return inner.put(item);
+    },
+  };
+  const { outbox, api } = rig({ storage });
+  api.decide = () => NETWORK();
+  const first = quote();
+  await outbox.add({ familyId: FAMILY, userId: KARI, entry: first });
+  assert.equal(outbox.isVolatile(first.id), true);
+  failWrites = false;
+  const second = quote();
+  await outbox.add({ familyId: FAMILY, userId: KARI, entry: second });
+  assert.equal(outbox.isVolatile(second.id), false, 'det neste minnet tåler en omlasting igjen');
+  assert.ok(inner.items.has(second.id));
+});
+
+test('utlogging sletter brukerens ventende minner og bilder fra enheten, men ikke andres', async () => {
+  const storage = createMemoryStorage();
+  const { outbox, api, user } = rig({ storage });
+  api.decide = () => apiError(400, 'Datoen er ugyldig');
+  const mine = quote({ type: 'photo', text: '' });
+  await outbox.add({ familyId: FAMILY, userId: KARI, entry: mine, media: [photo('m1')] });
+  const failed = quote({ text: 'Hemmelig kode 4512' });
+  await outbox.add({ familyId: FAMILY, userId: KARI, entry: failed });
+  await outbox.flush();
+  user.id = 'ola';
+  const olas = quote({ text: 'Fra Ola' });
+  await outbox.add({ familyId: FAMILY, userId: 'ola', entry: olas });
+  user.id = KARI;
+
+  assert.equal((await outbox.pendingFor(KARI)).length, 2);
+  assert.equal(await outbox.discardFor(KARI), 2);
+  assert.deepEqual([...storage.items.keys()], [olas.id], 'bare Olas minne er igjen');
+  assert.equal(storage.blobs.size, 0, 'bildene er slettet');
+  assert.deepEqual((await outbox.pendingFor(KARI)).length, 0);
 });

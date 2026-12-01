@@ -161,4 +161,11 @@ export const MIGRATIONS = [
   ) STRICT;
   CREATE INDEX books_family ON books(family_id, year DESC);
   `,
+
+  /* 2: når et bilde sluttet å være i bruk */ `
+  -- Satt når bildet ble tatt ut av et minne eller sluttet å være profilbilde. NULL betyr
+  -- at det aldri har vært i bruk: en opplasting som venter på at minnet sendes (se
+  -- ryddingen i routes/media.js – de to får ulik frist).
+  ALTER TABLE media ADD COLUMN detached_at INTEGER;
+  `,
 ];

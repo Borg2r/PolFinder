@@ -149,7 +149,7 @@ function ActionBar({ ed }) {
     return html`
       <div class="ed-bar" role="toolbar" aria-label="Valgt plass">
         <div class="ed-bar-head">
-          <span class="ed-bar-what">${stale ? 'Minnet er slettet' : selectionLabel(ed)}</span>
+          <span class="ed-bar-what">${stale ? (r.reason === 'unresolved' ? 'Fikk ikke hentet minnet' : 'Minnet er slettet') : selectionLabel(ed)}</span>
           <${Button} size="sm" variant="ghost" onClick=${ed.deselect}>Ferdig<//>
         </div>
         <${SlotWarnings} ed=${ed} />

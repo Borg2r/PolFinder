@@ -156,8 +156,11 @@ export function createApi(options = {}) {
     verify: (email, code) => request('POST', '/auth/verify', { json: { email, code } }),
     logout: () => request('POST', '/auth/logout'),
     logoutAll: () => request('POST', '/auth/logout-all'),
-    /** → { user, families, canCreateFamily, dev } */
+    /** → { user, families, invites, canCreateFamily, dev } – invites: invitasjoner til meg som venter på svar */
     me: (options) => get('/me', null, options),
+    /** → { family: { id, name, role } } */
+    acceptInvite: (iid) => request('POST', `/me/invites/${seg(iid)}/accept`),
+    declineInvite: (iid) => request('DELETE', `/me/invites/${seg(iid)}`),
     /** → { user } */
     updateMe: (patch) => request('PATCH', '/me', { json: patch }),
 
@@ -171,7 +174,10 @@ export function createApi(options = {}) {
     deleteFamily: (fid, confirmName) => request('DELETE', family(fid), { json: { confirmName } }),
     setMemberRole: (fid, uid, role) => request('PATCH', `${family(fid)}/members/${seg(uid)}`, { json: { role } }),
     removeMember: (fid, uid) => request('DELETE', `${family(fid)}/members/${seg(uid)}`),
-    /** body: { email, name?, role, sendMail? } → { invite, mailSent } eller { member, mailSent } */
+    /**
+     * body: { email, name?, role, sendMail? } → { invite, mailSent }, eller { member, mailSent }
+     * når en som alt har bruker legges til med en gang (bare med lukket registrering).
+     */
     invite: (fid, body) => request('POST', `${family(fid)}/invites`, { json: body }),
     revokeInvite: (fid, iid) => request('DELETE', `${family(fid)}/invites/${seg(iid)}`),
 
@@ -185,8 +191,15 @@ export function createApi(options = {}) {
     /** query: { from, to, childId, type, favorite, limit, cursor } → { entries, nextCursor } */
     entries: (fid, query, options) => get(`${family(fid)}/entries`, query, options),
     entry: (fid, eid, options) => get(`${family(fid)}/entries/${seg(eid)}`, null, options),
-    /** Lagrer (lager eller oppdaterer). Trygt å gjenta: ID-en er laget i nettleseren. */
+    /**
+     * Lagrer (lager eller oppdaterer). Trygt å gjenta: ID-en er laget i nettleseren.
+     * body.createOnly: et nytt minne – finnes det fra før, står det som det er (svaret kan
+     * da ha entry: null: slettet siden). body.baseUpdatedAt: en endring av den versjonen –
+     * 409 «entry_conflict» med error.extra.current når noen har lagret noe annet siden.
+     */
     putEntry: (fid, eid, body, options) => request('PUT', `${family(fid)}/entries/${seg(eid)}`, { json: body, ...options }),
+    /** Bare stjernen. → { entry } */
+    setFavorite: (fid, eid, favorite) => request('PATCH', `${family(fid)}/entries/${seg(eid)}`, { json: { favorite } }),
     deleteEntry: (fid, eid) => request('DELETE', `${family(fid)}/entries/${seg(eid)}`),
     restoreEntry: (fid, eid) => request('POST', `${family(fid)}/entries/${seg(eid)}/restore`),
     stats: (fid, options) => get(`${family(fid)}/stats`, null, options),

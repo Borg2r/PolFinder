@@ -9,7 +9,7 @@
 
 import { Button } from '../components/button.js';
 import { Segmented } from '../components/choice.js';
-import { toast } from '../components/overlays.js';
+import { quietToasts, toast } from '../components/overlays.js';
 import { cx } from '../lib/cx.js';
 import { useUid } from '../lib/hooks.js';
 import { html, useEffect, useLayoutEffect, useRef, useState } from '../lib/ui.js';
@@ -22,7 +22,7 @@ const TITLES = { quote: 'Nytt sitat', milestone: 'Ny milepæl', photo: 'Nytt bil
 // Må stemme med animasjonen i capture.css (og Sheet sin egen).
 const LEAVE_MS = 180;
 
-/** @type {{ id: number, type: string, preset: object, leaving: boolean } | null} */
+/** @type {{ id: number, type: string, preset: object, leaving: boolean, familyId: string, userId: string|null } | null} */
 let current = null;
 let counter = 0;
 const listeners = new Set();
@@ -44,6 +44,8 @@ const host = {
   onFiles: null,
   /** Bilder som kom før arket rakk å melde seg. */
   queued: null,
+  /** Er noe skrevet i arket? (Da lukkes det ikke selv om innloggingen forsvinner.) */
+  dirty: false,
 };
 
 function emit() {
@@ -82,15 +84,18 @@ export function openCapture(type = 'quote', preset = {}) {
     return false;
   }
   if (current && !current.leaving) return false;
-  savedToast?.();
   savedToast = null;
+  quietToasts();
   const kind = TYPES[type] ? type : 'quote';
   host.returnFocus = document.activeElement;
   host.queued = null;
   if (kind === 'photo') host.picker?.click();
   else catchKeyboard();
   counter += 1;
-  current = { id: counter, type: kind, preset: preset ?? {}, leaving: false };
+  // Familien og brukeren huskes fra åpningen: blir vi logget ut av tjeneren mens arket
+  // står åpent, skal minnet likevel havne riktig når samme person logger inn igjen.
+  const state = store.get();
+  current = { id: counter, type: kind, preset: preset ?? {}, leaving: false, familyId: state.familyId, userId: state.user?.id ?? null };
   emit();
   return true;
 }
@@ -121,13 +126,18 @@ function closeNow() {
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform ?? '');
 
-function savedMessage(type, count, online) {
-  if (count > 1) return online ? `${count} minner er lagret` : `${count} minner er lagret på enheten og sendes når nettet er tilbake.`;
-  return online ? TYPES[type].saved : `${TYPES[type].saved} på enheten og sendes når nettet er tilbake.`;
+/**
+ * @param {number} count antall minner som ble lagret
+ * @param {number} photos antall bilder i dem – ett bildeminne med flere bilder er «Bildene»
+ */
+function savedMessage(type, count, online, signedIn = true, photos = 0) {
+  const what = count > 1 ? `${count} minner er lagret` : type === 'photo' && photos > 1 ? 'Bildene er lagret' : TYPES[type].saved;
+  if (!signedIn) return `${what} på enheten og sendes når du har logget inn igjen.`;
+  if (count > 1) return online ? what : `${what} på enheten og sendes når nettet er tilbake.`;
+  return online ? what : `${what} på enheten og sendes når nettet er tilbake.`;
 }
 
-function CaptureSheet({ type, preset }) {
-  const familyId = useStore((state) => state.familyId);
+function CaptureSheet({ type, preset, familyId, userId }) {
   const formId = useUid('capture');
   const form = useEntryForm({ mode: 'create', familyId, type, preset });
   const [waiting, setWaiting] = useState(false);
@@ -136,6 +146,13 @@ function CaptureSheet({ type, preset }) {
   const committed = useRef(false);
   const formRef = useRef(form);
   formRef.current = form;
+  host.dirty = form.dirty;
+  useEffect(
+    () => () => {
+      host.dirty = false;
+    },
+    [],
+  );
 
   // Bildene fra filvelgeren som åpnet seg i samme trykk som arket.
   useEffect(() => {
@@ -154,14 +171,24 @@ function CaptureSheet({ type, preset }) {
     const plans = form.plans();
     if (plans.length === 0) return;
     committed.current = true;
-    const userId = store.get().user?.id ?? null;
     for (const plan of plans) {
-      outbox.add({ familyId, userId, entry: plan.entry, media: plan.media }).catch(() => {
-        toast('Fikk ikke lagret minnet på enheten. Prøv igjen.', { tone: 'danger' });
-      });
+      outbox
+        .add({ familyId, userId, entry: plan.entry, media: plan.media })
+        .then((item) => {
+          // IndexedDB sviktet, så minnet ligger bare i appens minne til det er sendt. Da
+          // er «lagret på enheten» ikke sant: si fra, så appen ikke lukkes før det er ute.
+          if (!outbox.isVolatile(item.id)) return;
+          savedToast?.();
+          savedToast = toast('Minnet er bare lagret i appen. Hold den åpen til det er sendt.', { tone: 'danger', duration: 12_000 });
+        })
+        .catch(() => {
+          toast('Fikk ikke lagret minnet på enheten. Prøv igjen.', { tone: 'danger' });
+        });
     }
     if (form.kids.length > 0) form.rememberChildren();
-    savedToast = toast(savedMessage(form.type, plans.length, store.get().online), { tone: 'ok' });
+    const { online, status } = store.get();
+    const photos = plans.reduce((sum, plan) => sum + (plan.media?.length ?? 0), 0);
+    savedToast = toast(savedMessage(form.type, plans.length, online, status !== 'anon', photos), { tone: 'ok' });
     closeCapture();
   }
 
@@ -253,6 +280,11 @@ function CaptureSheet({ type, preset }) {
 export function CaptureHost() {
   const [state, setState] = useState(current);
   const editable = useStore((s) => s.status === 'ready' && (s.role === 'owner' || s.role === 'editor'));
+  const signedOut = useStore((s) => s.status === 'anon');
+  // Logget ut av tjeneren (utløpt økt, «logg ut alle enheter») midt i skrivingen: arket
+  // blir stående. «Lagre» legger minnet i utboksen, som sender det når samme person er
+  // logget inn igjen – ingenting av det som er skrevet, forsvinner.
+  const [pinned, setPinned] = useState(false);
   const pickerRef = useRef(null);
   const keyboardRef = useRef(null);
 
@@ -271,20 +303,30 @@ export function CaptureHost() {
     };
   }, []);
 
+  // Regnes ut i tegningen: arket må ikke forsvinne i tegningen før effekten under rekker å feste det.
+  const keep = signedOut && Boolean(state?.userId) && (pinned || host.dirty);
   // Rollen ble tatt fra oss (eller vi ble logget ut) mens arket sto åpent.
   useEffect(() => {
-    if (current && !editable) closeNow();
-  }, [editable]);
+    if (!current || editable) return;
+    if (keep) setPinned(true);
+    else closeNow();
+  }, [editable, signedOut]);
+  useEffect(() => {
+    if (!state) setPinned(false);
+  }, [state]);
 
-  // Arket er borte: har fokus havnet i tastaturfanget, går det tilbake dit det var.
+  // Arket er borte: har fokus havnet i tastaturfanget (eller ingen steder), går det
+  // tilbake dit det var – eller til innholdet, om knappen som åpnet arket er borte.
   const open = Boolean(state);
   useLayoutEffect(() => {
     if (open) return;
     const back = host.returnFocus;
     host.returnFocus = null;
-    if (document.activeElement !== host.keyboard) return;
+    const lost = () => document.activeElement === host.keyboard || !document.activeElement || document.activeElement === document.body;
+    if (!lost()) return;
     if (back instanceof HTMLElement && back.isConnected && back !== host.keyboard) back.focus({ preventScroll: true });
-    else host.keyboard?.blur();
+    else document.getElementById('innhold')?.focus({ preventScroll: true });
+    if (document.activeElement === host.keyboard) host.keyboard.blur();
   }, [open]);
 
   const onPicked = (event) => {
@@ -301,10 +343,10 @@ export function CaptureHost() {
       <input ref=${pickerRef} type="file" accept="image/*" multiple class="sr-only" tabindex="-1" aria-hidden="true" data-capture-picker onChange=${onPicked} />
       <input ref=${keyboardRef} type="text" class="cap-keyboard" tabindex="-1" aria-hidden="true" autocomplete="off" />
       ${state &&
-      editable &&
+      (editable || keep) &&
       html`
         <div class=${cx('cap-layer', state.leaving && 'is-leaving')}>
-          <${CaptureSheet} key=${state.id} type=${state.type} preset=${state.preset} />
+          <${CaptureSheet} key=${state.id} type=${state.type} preset=${state.preset} familyId=${state.familyId} userId=${state.userId} />
         </div>
       `}
     </div>

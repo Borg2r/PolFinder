@@ -20,6 +20,7 @@ import { entryCache, filterQuery, groupByMonth, isFiltered, matchesFilter, norma
 import { html, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from '../lib/ui.js';
 import { navigate } from '../router.js';
 import { activeChildren, canEdit, useStore } from '../store.js';
+import { InviteOffers } from './invites.js';
 
 // Snarveiene fra hjemskjermen (manifest.webmanifest) åpner appen med ?ny=…
 const CAPTURE_BY_QUERY = { sitat: 'quote', milepael: 'milestone', bilde: 'photo' };
@@ -87,16 +88,18 @@ function useFeed(familyId, filter) {
     if (mode === 'more' && !known?.nextCursor) return;
     inFlight.current.add(flight);
     patch(k, mode === 'more' ? { moreBusy: true, moreError: null } : { busy: true, error: null });
+    // Det som sendes, endres eller slettes mens svaret er underveis, legges oppå svaret.
+    const since = entryCache.mark();
     try {
       if (mode === 'more') {
         const result = await api.entries(fid, filterQuery(f, { cursor: known.nextCursor }));
-        entryCache.appendFeed(fid, f, result);
+        entryCache.appendFeed(fid, f, result, { since });
         patch(k, { moreBusy: false });
       } else {
         const result = await api.entries(fid, filterQuery(f));
         // Har vi noe fra før, byttes bare toppen ut – plassen lenger ned beholdes.
-        if (entryCache.feed(fid, f)) entryCache.refreshFeed(fid, f, result);
-        else entryCache.setFeed(fid, f, result);
+        if (entryCache.feed(fid, f)) entryCache.refreshFeed(fid, f, result, { since });
+        else entryCache.setFeed(fid, f, result, { since });
         patch(k, { busy: false });
       }
     } catch (error) {
@@ -277,6 +280,7 @@ export function TimelineView({ query }) {
   const family = useStore((state) => state.family);
   const role = useStore((state) => state.role);
   const online = useStore((state) => state.online);
+  const myInvites = useStore((state) => state.myInvites);
   const kids = useStore(() => activeChildren());
   const editable = Boolean(role) && canEdit();
   const [filter, setFilterState] = useState(() =>
@@ -433,6 +437,7 @@ export function TimelineView({ query }) {
       class="tl"
       actions=${years.length > 1 && !brandNew && html`<${YearMenu} years=${years} filter=${filter} onChange=${setFilter} />`}
     >
+      <${InviteOffers} invites=${myInvites} class="tl-invites" />
       ${showFilters && html`<${Filters} filter=${filter} onChange=${setFilter} kids=${kids} />`}
       ${feed && status.error && online && html`<${Banner} tone="warn" class="tl-stale">Fikk ikke hentet det nyeste. ${status.error}<//>`}
       ${waiting.length > 0 && html`<${Waiting} items=${waiting} />`}

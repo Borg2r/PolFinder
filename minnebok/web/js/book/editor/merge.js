@@ -113,7 +113,8 @@ function longestIncreasing(values) {
  *   2. Et nytt forslag for hele boka (nytt frø) erstatter alle sidene – det må den som
  *      ringer, ha spurt om først (se session.js).
  *   3. Sider jeg har slettet, slettes. Sider jeg har flyttet, legges rett etter siden som
- *      sto foran dem hos meg. Nye sider legges inn på samme måte og fylles.
+ *      sto foran dem hos meg. Nye sider legges inn på samme måte og fylles (finnes de alt
+ *      hos dem, fra en lagring av min egen, fylles de der de står).
  *   4. Plasser jeg har endret, settes til min versjon. Har jeg byttet mal på en side, er
  *      min versjon av hele siden den som gjelder.
  * Alt annet – alt den andre har gjort – blir stående.
@@ -170,6 +171,16 @@ export function merge3(base, mine, theirs) {
   // Nye hos meg (også kopier): inn rett etter forgjengeren, så fylles plassene.
   mine.pages.forEach((page, index) => {
     if (index === 0 || index === last || baseIds.has(page.id)) return;
+    if (exists(page.id)) {
+      // Ny for grunnlaget, men finnes alt hos dem: en lagring av min egen kom fram selv
+      // om svaret ble borte (ID-ene lages tilfeldig, så ingen andre kan ha laget samme
+      // side). Siden er min – sett den til min versjon i stedet for å telle den som tapt.
+      if (doc.pages[pageIndex(doc, page.id)].template !== page.template) {
+        run({ type: 'setTemplate', pageId: page.id, template: page.template });
+      }
+      if (!fillPage(page, null)) lost += 1;
+      return;
+    }
     const after = predecessor(index, (p) => exists(p.id));
     if (!run({ type: 'addPage', pageId: page.id, afterPageId: after, template: page.template })) {
       lost += 1;

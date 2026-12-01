@@ -20,9 +20,21 @@ import { loadSession } from '../store.js';
 const PENDING_KEY = 'login';
 const CODE_LENGTH = 6;
 
-/** Hvor brukeren skal etter innlogging: nye og navnløse til velkomsten, resten hjem. */
-export function pathAfterLogin(state) {
-  return state.families.length === 0 || !state.user?.name ? '/velkommen' : '/';
+/**
+ * Hvor brukeren skal etter innlogging: nye og navnløse til velkomsten, resten dit de var
+ * (`next`, fra ?neste=) eller hjem.
+ */
+export function pathAfterLogin(state, next = null) {
+  if (state.families.length === 0 || !state.user?.name) return '/velkommen';
+  return safeNext(next) ?? '/';
+}
+
+/** Bare adresser i appen selv – aldri en lenke ut (//annen.no) eller tilbake til innloggingen. */
+export function safeNext(value) {
+  if (typeof value !== 'string' || value.length > 500) return null;
+  if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null;
+  if (value === '/logg-inn' || value.startsWith('/logg-inn?') || value.startsWith('/logg-inn/')) return null;
+  return value;
 }
 
 /**
@@ -82,7 +94,7 @@ function Sample() {
   `;
 }
 
-export function LoginView() {
+export function LoginView({ query } = {}) {
   const [pending, setPending] = useState(readPending);
   const [step, setStep] = useState(pending ? 'code' : 'email');
   const [email, setEmail] = useState(pending?.email ?? '');
@@ -170,7 +182,7 @@ export function LoginView() {
       return;
     }
     setPref(PENDING_KEY, null);
-    navigate(pathAfterLogin(state), { replace: true });
+    navigate(pathAfterLogin(state, query?.neste ?? null), { replace: true });
   };
 
   const verify = async (value) => {

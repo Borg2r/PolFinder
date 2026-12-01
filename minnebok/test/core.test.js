@@ -2,6 +2,8 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { statSync, utimesSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { createRouter, roleAtLeast } from '../server/http/router.js';
 import { json } from '../server/http/respond.js';
 import { startApp, DAY } from './helpers.js';
@@ -93,6 +95,32 @@ test('ETag gir 304 når fila er uendret', async (t) => {
   const second = await app.anon.get('/shared/ids.js', { headers: { 'if-none-match': etag } });
   assert.equal(second.status, 304);
   assert.equal(second.buffer.length, 0);
+});
+
+test('sw.js får utgaven av appen skrevet inn, og den endres når en fil i appen endres', async (t) => {
+  const app = await startApp();
+  t.after(() => app.close());
+  const res = await app.anon.get('/sw.js');
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'), /text\/javascript/);
+  assert.equal(res.headers.get('service-worker-allowed'), '/');
+  const text = res.buffer.toString('utf8');
+  const build = /const BUILD = '([0-9a-f]{16})';/.exec(text)?.[1];
+  assert.ok(build, 'utgaven står i fila');
+  assert.ok(!text.includes("const BUILD = 'dev';"));
+  assert.equal(res.headers.get('etag'), `"sw-${build}"`);
+  assert.equal(Number(res.headers.get('content-length')), res.buffer.length);
+  assert.equal((await app.anon.get('/sw.js', { headers: { 'if-none-match': `"sw-${build}"` } })).status, 304);
+
+  // En annen utgave av en fil (her: ny endringstid) gir ny utgave – og dermed en ny
+  // tjenestearbeider med et eget lager i nettleseren.
+  const touched = fileURLToPath(new URL('../shared/ids.js', import.meta.url));
+  const before = statSync(touched);
+  t.after(() => utimesSync(touched, before.atimeMs / 1000, before.mtimeMs / 1000));
+  utimesSync(touched, before.atime, new Date(before.mtimeMs + 60_000));
+  const after = await app.anon.get('/sw.js', { headers: { 'if-none-match': `"sw-${build}"` } });
+  assert.equal(after.status, 200);
+  assert.notEqual(/const BUILD = '([0-9a-f]{16})';/.exec(after.buffer.toString('utf8'))?.[1], build);
 });
 
 test('andre metoder enn GET utenfor /api avvises', async (t) => {

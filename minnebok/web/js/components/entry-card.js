@@ -64,11 +64,18 @@ function Meta({ entry, who, today, pending, favorite, onToggleFavorite }) {
   return html`
     <footer class="entry-meta">
       <span class="entry-who">
-        ${who.length > 0 &&
-        html`<span class="entry-dots">${who.map((child) => html`<${ChildDot} key=${child.id} child=${child} />`)}</span>`}
-        ${name && html`<span class="entry-name">${name}</span>`}
-        ${age && html`<span class="entry-age t-hand">${age}</span>`}
-        <time class="entry-date" datetime=${entry.date}>${formatRelativeDate(entry.date, today)}</time>
+        <span class="entry-who-line">
+          ${(who.length > 0 || name) &&
+          html`
+            <span class="entry-who-names">
+              ${who.length > 0 &&
+              html`<span class="entry-dots">${who.map((child) => html`<${ChildDot} key=${child.id} child=${child} />`)}</span>`}
+              ${name && html`<span class="entry-name">${name}</span>`}
+            </span>
+          `}
+          ${age && html`<span class="entry-age t-hand">${age}</span>`}
+          <time class="entry-date" datetime=${entry.date}>${formatRelativeDate(entry.date, today)}</time>
+        </span>
       </span>
       ${state &&
       html`

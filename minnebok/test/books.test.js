@@ -196,6 +196,29 @@ test('ugyldige dokumenter avvises med feltnavn, og ingenting lagres', async (t) 
   assert.equal(extra.body.book.doc.pages[0].hemmelig, undefined);
 });
 
+test('et barn som slettes, gjør ikke bøkene om det umulige å lagre – men nye barn må finnes', async (t) => {
+  const { app, kari, ola, family, emma, base } = await household(t);
+  const noah = app.seedChild(family, { name: 'Noah', sort: 1 });
+  const bid = newId();
+  const created = await kari.put(`${base}/books/${bid}`, { doc: doc2026({ childIds: [emma.id, noah.id] }), baseVersion: 0 });
+  assert.equal(created.status, 201);
+
+  // Noah slettes. Redigereren kan ikke ta ham ut av lista, og boka skal fortsatt kunne lagres.
+  assert.equal((await kari.del(`${base}/children/${noah.id}`)).status, 204);
+  const doc = created.body.book.doc;
+  const saved = await ola.put(`${base}/books/${bid}`, { doc: { ...doc, title: 'Året med Emma' }, baseVersion: 1 });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual([saved.body.book.title, saved.body.book.version, saved.body.book.doc.childIds], ['Året med Emma', 2, [emma.id, noah.id]]);
+
+  // Et barn som ikke sto i boka fra før, må finnes i familien – også når boka er der fra før.
+  const ghost = await kari.put(`${base}/books/${bid}`, { doc: { ...doc, childIds: [emma.id, newId()] }, baseVersion: 2 });
+  assert.equal(ghost.status, 400);
+  assert.equal(ghost.body.field, 'doc.childIds');
+  const fresh = await kari.put(`${base}/books/${newId()}`, { doc: doc2026({ childIds: [noah.id] }), baseVersion: 0 });
+  assert.equal(fresh.status, 400);
+  assert.equal((await kari.get(`${base}/books/${bid}`)).body.book.version, 2);
+});
+
 test('for store dokumenter og for mange bøker stoppes', async (t) => {
   const { app, kari, family, base } = await household(t);
   const huge = await kari.put(`${base}/books/${newId()}`, { doc: { ...doc2026(), fyll: 'x'.repeat(2 * 1024 * 1024) }, baseVersion: 0 });

@@ -89,8 +89,9 @@ function Lightbox({ familyId, media, start, alt, close }) {
     const release = trapFocus(rootRef.current, { initial: closeRef.current });
     strip.go(start, false);
     return () => {
-      release();
+      // Lås opp først: fokus kan ikke gis tilbake til en knapp i en sperret (inert) side.
       unlock();
+      release();
     };
   }, []);
 

@@ -8,7 +8,7 @@
 
 import { Icon } from '../icons.js';
 import { cx } from '../lib/cx.js';
-import { html, useEffect, useReducer } from '../lib/ui.js';
+import { createContext, html, useEffect, useReducer } from '../lib/ui.js';
 import { Button } from './button.js';
 import { Sheet } from './sheet.js';
 
@@ -31,6 +31,7 @@ function emit() {
  * @returns {Promise<any>} det arket ga til close() – undefined når det bare ble lukket
  */
 export function openSheet(Component, props = {}) {
+  quietToasts();
   return new Promise((resolve) => {
     const id = nextId++;
     const close = (result) => {
@@ -39,14 +40,27 @@ export function openSheet(Component, props = {}) {
       emit();
       resolve(result);
     };
-    sheets = [...sheets, { id, Component, props, close }];
+    sheets = [...sheets, { id, Component, props, close, dirty: false }];
     emit();
   });
 }
 
-/** Lukker alle åpne ark (f.eks. ved utlogging eller når siden byttes). */
-export function closeAllSheets() {
-  for (const sheet of [...sheets]) sheet.close(undefined);
+/**
+ * Arket som tegnes, for komponentene inni det: GuardedSheet merker det som «skitten»
+ * (`dirty`) så lenge noe som er skrevet, ville gått tapt.
+ */
+export const OverlayContext = createContext(null);
+
+/**
+ * Lukker alle åpne ark (f.eks. ved utlogging eller når siden byttes).
+ * @param {{ keepDirty?: boolean }} [options] keepDirty: ark med noe ulagret blir stående –
+ *   det som er skrevet, skal aldri forsvinne uten at brukeren har sagt ja til det.
+ */
+export function closeAllSheets({ keepDirty = false } = {}) {
+  for (const sheet of [...sheets]) {
+    if (keepDirty && sheet.dirty) continue;
+    sheet.close(undefined);
+  }
 }
 
 function ConfirmSheet({ title, text, confirmLabel = 'OK', cancelLabel = 'Avbryt', danger = false, close }) {
@@ -103,6 +117,14 @@ export function toast(message, { action, tone = 'neutral', duration } = {}) {
   return dismiss;
 }
 
+/**
+ * Et ark åpnes: beskjeder om det forrige som ble gjort («Navnet er endret»), har sagt sitt
+ * og skal ikke ligge over feltene i arket. Beskjeder med en knapp («Angre») får stå.
+ */
+export function quietToasts() {
+  for (const item of [...toasts]) if (!item.action) item.dismiss();
+}
+
 const TOAST_ICON = { ok: 'circle-check', danger: 'alert' };
 
 /** Tegner alt som er åpent. Skal stå én gang, i <App/>. */
@@ -114,7 +136,13 @@ export function OverlayHost() {
   }, []);
 
   return html`
-    ${sheets.map(({ id, Component, props, close }) => html`<${Component} key=${id} ...${props} close=${close} />`)}
+    ${sheets.map(
+      (sheet) => html`
+        <${OverlayContext.Provider} key=${sheet.id} value=${sheet}>
+          <${sheet.Component} ...${sheet.props} close=${sheet.close} />
+        <//>
+      `,
+    )}
     <div class="toasts" role="status" aria-live="polite">
       ${toasts.map(
         (item) => html`

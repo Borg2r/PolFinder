@@ -5,15 +5,23 @@
 // Boka lagrer bare henvisninger til minnene. Rettes et minne i tidslinja, skal boka vise
 // rettelsen: når appen melder at minner er endret (entryCache), hentes året på nytt
 // mens noen ser på det, og ctx får ny `rev` – som er det PageView ser etter.
+//
+// Et minne i boka kan ha fått ny dato i et annet år. Det er ikke slettet, og skal ikke se
+// slik ut («Rydd opp» ville tatt det bort): det som boka peker på, men som mangler i året,
+// hentes ett og ett og legges i samme ctx. Bare et minne tjeneren ikke finner, er borte.
+// Det som ikke er sjekket ennå, eller ikke kunne hentes (nettet), står i ctx.unresolved:
+// verken der eller borte, og aldri noe «Rydd opp» skal ta.
 
 import { makeCtx } from '/shared/book/model.js';
 import { api } from '../api.js';
 import { entryCache } from '../lib/entries.js';
-import { useEffect, useReducer, useRef } from '../lib/ui.js';
+import { useEffect, useMemo, useReducer, useRef } from '../lib/ui.js';
 import { store } from '../store.js';
 
 /** Største side API-et gir; et helt år er sjelden mer enn én eller to slike. */
 const LIMIT = 2000;
+/** Så mange enkeltminner hentes samtidig når boka peker utenfor året. */
+const PARALLEL = 4;
 /** Ventetid før et år hentes på nytt etter en endring (flere endringer på rad blir én henting). */
 const REFRESH_DELAY = 700;
 /** Så gammelt kan et år være før det hentes på nytt når appen kommer fram igjen. */
@@ -73,6 +81,13 @@ function slotFor(familyId, year) {
       users: 0,
       timer: null,
       listeners: new Set(),
+      /** Minner boka peker på som ligger i et annet år (fått ny dato): id → minne. */
+      extras: new Map(),
+      /**
+       * Minner som mangler i året, slått opp enkeltvis: id → 'found' | 'gone' | 'busy' | 'failed'
+       * (nettet) | 'recheck' (var med sist, men ikke nå – slettet, eller flyttet til et annet år).
+       */
+      lookups: new Map(),
     };
     slots.set(key, slot);
   }
@@ -94,18 +109,111 @@ function storeChildren(familyId) {
   return state.familyId === familyId && state.family?.id === familyId ? state.children : null;
 }
 
-function setData(slot, entries, children) {
-  const signature = `${entrySignature(entries)}#${childSignature(children)}`;
+// Svar som ennå ikke sier om minnet finnes: plassen er verken «der» eller «slettet».
+const UNSETTLED = new Set(['busy', 'failed', 'recheck']);
+
+/**
+ * Bygger ctx på nytt fra det slot vet. fetched: året er nettopp hentet fra tjeneren (ellers
+ * er det bare noe annet som er endret, og «hentet» skal ikke flyttes – den styrer når det
+ * hentes på nytt, og når det som ikke kunne slås opp, prøves igjen).
+ */
+function setData(slot, entries, children, { fetched = true } = {}) {
+  // Året har forrang: er et minne flyttet tilbake, er det ikke lenger «utenfor».
+  const inYear = new Set(entries.map((entry) => entry.id));
+  for (const id of [...slot.extras.keys()]) if (inYear.has(id)) slot.extras.delete(id);
+  // Et minne som var med sist, men ikke nå, kan være slettet – eller ha fått en dato i et
+  // annet år. Til det er sjekket (ensureEntries), regnes det ikke som slettet.
+  for (const id of slot.ctx?.entries.keys() ?? []) {
+    if (!inYear.has(id) && !slot.extras.has(id) && slot.lookups.get(id) !== 'gone') slot.lookups.set(id, 'recheck');
+  }
+  for (const id of inYear) slot.lookups.delete(id);
+  const all = [...entries, ...slot.extras.values()];
+  const unresolved = [...slot.lookups].filter(([, result]) => UNSETTLED.has(result)).map(([id]) => id).sort();
+  const signature = `${entrySignature(all)}#${childSignature(children)}#${unresolved.join(',')}`;
   const changed = signature !== slot.signature || !slot.ctx;
   slot.entries = entries;
   slot.children = children;
   slot.signature = signature;
   slot.status = 'ready';
   slot.error = null;
-  slot.loadedAt = Date.now();
-  slot.dirty = false;
+  if (fetched) {
+    slot.loadedAt = Date.now();
+    slot.dirty = false;
+  }
   // Uendret innhold: behold samme ctx, så ingen side tegnes på nytt uten grunn.
-  if (changed) slot.ctx = makeCtx(entries, children, nextRev());
+  if (changed) slot.ctx = makeCtx(all, children, nextRev(), { unresolved });
+}
+
+/** Ett minne etter ID: minnet, null når det er borte (404), eller en feil (nett). */
+async function fetchEntry(familyId, id) {
+  try {
+    return (await api.entry(familyId, id)).entry ?? null;
+  } catch (error) {
+    if (error?.status === 404) return null;
+    throw error;
+  }
+}
+
+/** Henter minnene utenfor året på nytt sammen med året (de kan også være endret). */
+async function refreshExtras(slot) {
+  const ids = [...slot.extras.keys()];
+  for (let i = 0; i < ids.length; i += PARALLEL) {
+    await Promise.all(
+      ids.slice(i, i + PARALLEL).map(async (id) => {
+        try {
+          const entry = await fetchEntry(slot.familyId, id);
+          if (entry) slot.extras.set(id, entry);
+          else {
+            slot.extras.delete(id);
+            slot.lookups.set(id, 'gone');
+          }
+        } catch {
+          // Uten nett: behold det vi har.
+        }
+      }),
+    );
+  }
+}
+
+/**
+ * Minner boka peker på som ikke er i året (og ikke er slått opp ennå), hentes ett og ett.
+ * @returns {Promise<void>}
+ */
+export async function ensureEntries(familyId, year, ids) {
+  const slot = slotFor(familyId, year);
+  if (slot.status !== 'ready') return;
+  // Ikke slått opp, ikke fått svar (nettet), eller borte fra året siden sist: spør.
+  const wanted = [...new Set(ids)].filter(
+    (id) => !slot.ctx?.entries.has(id) && [undefined, 'failed', 'recheck'].includes(slot.lookups.get(id)),
+  );
+  if (wanted.length === 0) return;
+  for (const id of wanted) slot.lookups.set(id, 'busy');
+  for (let i = 0; i < wanted.length; i += PARALLEL) {
+    await Promise.all(
+      wanted.slice(i, i + PARALLEL).map(async (id) => {
+        try {
+          const entry = await fetchEntry(familyId, id);
+          slot.lookups.set(id, entry ? 'found' : 'gone');
+          if (entry) slot.extras.set(id, entry);
+        } catch {
+          slot.lookups.set(id, 'failed');
+        }
+      }),
+    );
+  }
+  // Også det som ikke ble funnet eller ikke kunne hentes, endrer ctx: det første er nå
+  // slettet, det andre fortsatt uavklart.
+  setData(slot, slot.entries, slot.children, { fetched: false });
+  emit(slot);
+}
+
+/** ID-ene til alle minnene et bokdokument peker på. */
+export function referencedEntryIds(doc) {
+  const ids = new Set();
+  for (const page of doc?.pages ?? []) {
+    for (const item of page.items ?? []) if (item?.entryId) ids.add(item.entryId);
+  }
+  return [...ids];
 }
 
 /**
@@ -120,8 +228,9 @@ export function loadBookData(familyId, year, { force = false } = {}) {
   const firstLoad = slot.status !== 'ready';
   // Barna hentes alltid sammen med minnene: appens egen liste kan være eldre enn boka
   // (lagt til på en annen enhet). Endres de i appen senere, byttes de inn (se wire()).
-  slot.promise = Promise.all([loadYearEntries(familyId, year), api.children(familyId).then((r) => r.children ?? [])])
+  slot.promise = Promise.all([loadYearEntries(familyId, year), api.children(familyId).then((r) => r.children ?? []), refreshExtras(slot)])
     .then(([entries, children]) => {
+      // Det som ikke kunne slås opp (nettet), prøves igjen etter hver henting av året (se useBook).
       setData(slot, entries, children);
       return view(slot);
     })
@@ -186,7 +295,7 @@ function wire() {
     lastChildren = state.children;
     for (const slot of slots.values()) {
       if (slot.status !== 'ready' || slot.familyId !== state.familyId || state.family?.id !== state.familyId) continue;
-      setData(slot, slot.entries, state.children);
+      setData(slot, slot.entries, state.children, { fetched: false });
       emit(slot);
     }
   });
@@ -236,6 +345,7 @@ export function useBookData(familyId, year) {
     children: slot.children,
     error: slot.error,
     loading: Boolean(slot.promise),
+    loadedAt: slot.loadedAt,
     reload: () => loadBookData(familyId, year, { force: true }).catch(() => {}),
   };
 }
@@ -291,13 +401,32 @@ export function useBook(familyId, bookId) {
     };
   }, [familyId, bookId, attempt]);
 
-  const data = useBookData(familyId, state.book?.doc?.year ?? null);
+  const year = state.book?.doc?.year ?? null;
+  const data = useBookData(familyId, year);
+  const refs = useMemo(() => referencedEntryIds(state.book?.doc), [state.book]);
+
+  // Minner boka peker på utenfor året (ny dato): hent dem før boka vises, så de ikke ser
+  // slettet ut. Også etter hver ny henting av året: det som ikke kunne hentes sist, prøves igjen.
+  useEffect(() => {
+    if (data.status !== 'ready' || !familyId || !Number.isInteger(year)) return;
+    ensureEntries(familyId, year, refs).catch(() => {});
+  }, [data.ctx, data.loadedAt, refs]);
+  const slot = familyId && Number.isInteger(year) ? slots.get(keyOf(familyId, year)) : null;
+  // Bare før boka vises første gang: en editor som er åpen, skal aldri forsvinne under en ny henting.
+  const shown = useRef(false);
+  const unresolved =
+    !shown.current &&
+    data.status === 'ready' &&
+    refs.some((id) => !data.ctx?.entries.has(id) && ['busy', 'recheck', undefined].includes(slot?.lookups.get(id)));
+  if (state.status === 'ready' && data.status === 'ready' && !unresolved) shown.current = true;
+
   let status = state.status;
-  if (status === 'ready') status = data.status === 'ready' ? 'ready' : data.status;
+  if (status === 'ready') status = data.status === 'ready' ? (unresolved ? 'loading' : 'ready') : data.status;
   return {
     status,
     book: state.book,
-    ctx: data.ctx,
+    // Til alt er slått opp, vises ingenting: ellers blinker «finnes ikke lenger» forbi.
+    ctx: unresolved ? null : data.ctx,
     error: state.error ?? data.error,
     setBook: (book) => setState({ book }),
     reload: () => {

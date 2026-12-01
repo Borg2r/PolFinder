@@ -26,7 +26,14 @@ export const INITIAL_STATE = Object.freeze({
   /** 'owner' | 'editor' | 'viewer' i den åpne familien. */
   role: null,
   members: [],
+  /** Invitasjonene til den åpne familien (bare for eiere). */
   invites: [],
+  /**
+   * Invitasjoner til meg som venter på et ja eller nei: [{ id, family: { id, name }, role,
+   * invitedBy, createdAt }]. Med åpen registrering blir den som alt har bruker, ikke lagt
+   * til i en minnebok uten å si ja selv.
+   */
+  myInvites: [],
   /** Alle barna i familien, også arkiverte. Bruk activeChildren() til lister og valg. */
   children: [],
   dev: false,
@@ -173,6 +180,7 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
       user: me.user,
       families,
       familyId,
+      myInvites: Array.isArray(me.invites) ? me.invites : [],
       dev: Boolean(me.dev),
       canCreateFamily: Boolean(me.canCreateFamily),
       loadError: null,
@@ -257,6 +265,23 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
   }
 
   /**
+   * Sier ja til en invitasjon. Minneboka blir med i lista og blir den åpne.
+   * @returns {Promise<{ id: string, name: string, role: string }>}
+   */
+  async function acceptInvite(id) {
+    const { family } = await api.acceptInvite(id);
+    await loadSession();
+    await selectFamily(family.id);
+    return family;
+  }
+
+  /** Sier nei takk. Invitasjonen forsvinner, også for den som sendte den. */
+  async function declineInvite(id) {
+    await api.declineInvite(id);
+    store.set({ myInvites: store.get().myInvites.filter((invite) => invite.id !== id) });
+  }
+
+  /**
    * Logger ut. Krever nett: kjeksen kan bare slettes av tjeneren, og en «utlogging»
    * som ikke virker er verre enn en feilmelding.
    * @param {{ everywhere?: boolean }} [options] logg ut alle enheter
@@ -288,6 +313,8 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
     loadSession,
     refreshFamily,
     selectFamily,
+    acceptInvite,
+    declineInvite,
     logout,
     childById,
     activeChildren,
@@ -301,8 +328,19 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
 export const store = createStore(INITIAL_STATE);
 const session = createSession({ store, api: defaultApi });
 
-export const { restoreSnapshot, loadSession, refreshFamily, selectFamily, logout, childById, activeChildren, canEdit, isOwner } =
-  session;
+export const {
+  restoreSnapshot,
+  loadSession,
+  refreshFamily,
+  selectFamily,
+  acceptInvite,
+  declineInvite,
+  logout,
+  childById,
+  activeChildren,
+  canEdit,
+  isOwner,
+} = session;
 
 /**
  * Leser fra tilstanden i en komponent og tegner på nytt når akkurat den delen endrer seg.

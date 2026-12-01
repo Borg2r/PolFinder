@@ -6,10 +6,11 @@
 // egen lukking når det finnes noe å miste, og tegner vårt eget kryss på samme sted.
 
 import { IconButton } from '../components/button.js';
-import { confirm } from '../components/overlays.js';
+import { confirm, OverlayContext } from '../components/overlays.js';
 import { Sheet } from '../components/sheet.js';
 import { cx } from '../lib/cx.js';
-import { html, useEffect, useRef } from '../lib/ui.js';
+import { html, useContext, useEffect, useReducer, useRef } from '../lib/ui.js';
+import { holdBack } from '../router.js';
 
 /**
  * @param {object} props
@@ -25,9 +26,19 @@ export function GuardedSheet({ title, kicker, dirty, busy = false, onClose, disc
   const rootRef = useRef(null);
   const asking = useRef(false);
   const guarded = dirty && !busy;
+  // Arket som tegnes av OverlayHost (ikke opptaksarket, som har sin egen vert): merk det,
+  // så et sidebytte (utlogget av tjeneren, f.eks.) ikke lukker det med teksten i.
+  const overlay = useContext(OverlayContext);
+  if (overlay) overlay.dirty = dirty;
+  // Nytt steg i historikken når det forrige er brukt opp av tilbake-knappen.
+  const [holdKey, rehold] = useReducer((n) => n + 1, 0);
 
-  const ask = async () => {
-    if (asking.current) return;
+  /** @param {{ fromBack?: boolean }} [options] spørsmålet kom fra tilbake-knappen */
+  const ask = async ({ fromBack = false } = {}) => {
+    if (asking.current) {
+      if (fromBack) rehold();
+      return;
+    }
     asking.current = true;
     const ok = await confirm({
       title: 'Forkaste det du har skrevet?',
@@ -39,9 +50,31 @@ export function GuardedSheet({ title, kicker, dirty, busy = false, onClose, disc
     });
     asking.current = false;
     if (ok) onClose('discard');
+    else if (fromBack) rehold();
   };
   const askRef = useRef(ask);
   askRef.current = ask;
+
+  // Tilbake-knappen (Android, nettleseren) lukker arket som krysset gjør – og spør først
+  // når noe er skrevet – i stedet for å bytte skjerm og kaste teksten.
+  const backRef = useRef(null);
+  backRef.current = () => {
+    if (busy) rehold();
+    else if (dirty) askRef.current({ fromBack: true });
+    else onClose('discard');
+  };
+  useEffect(() => holdBack(() => backRef.current()), [holdKey]);
+
+  // Lukkes fanen, eller lastes siden på nytt, mens noe er skrevet: la nettleseren spørre.
+  useEffect(() => {
+    if (!guarded) return undefined;
+    const onBeforeUnload = (event) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [guarded]);
 
   useEffect(() => {
     if (!guarded) return undefined;

@@ -68,6 +68,7 @@ export function checkOrigin(req, config) {
  * IP-adressen misbruksgrensene telles på. X-Forwarded-For kan skrives av hvem som
  * helst, så den brukes bare når TRUST_PROXY sier hvor mange proxyer vi selv står bak –
  * og da den adressen vår ytterste proxy la til, ikke det klienten påstår.
+ * En IPv6-adresse telles på sitt /64-nett (se ipv6Net64).
  */
 export function clientIp(req, config) {
   const direct = normalizeIp(req.socket?.remoteAddress);
@@ -83,5 +84,30 @@ export function clientIp(req, config) {
 function normalizeIp(address) {
   const value = String(address ?? '');
   // IPv4 pakket inn i IPv6 («::ffff:127.0.0.1») skal telles som samme adresse.
-  return value.startsWith('::ffff:') && isIP(value.slice(7)) === 4 ? value.slice(7) : value || 'ukjent';
+  if (value.startsWith('::ffff:') && isIP(value.slice(7)) === 4) return value.slice(7);
+  if (isIP(value) === 6) return ipv6Net64(value);
+  return value || 'ukjent';
+}
+
+/**
+ * Det /64-nettet en IPv6-adresse hører til, f.eks. «2001:db8:1:2::/64». Én maskin får
+ * gjerne et helt /64 og kan bytte adresse innenfor det så ofte den vil. Telt adresse for
+ * adresse ville grensene per IP da ikke grense noe som helst.
+ */
+function ipv6Net64(address) {
+  let value = address.split('%')[0].toLowerCase();
+  // De siste 32 bitene kan være skrevet som IPv4 (f.eks. «64:ff9b::192.0.2.1»).
+  const v4 = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(value);
+  if (v4) {
+    const [a, b, c, d] = v4.slice(1).map(Number);
+    value = `${value.slice(0, v4.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = value.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = tail === undefined ? left : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
+  return `${groups
+    .slice(0, 4)
+    .map((group) => parseInt(group, 16).toString(16))
+    .join(':')}::/64`;
 }

@@ -12,7 +12,9 @@
 // først, for da finnes det ingen fornuftig fletting.
 //
 // Det som ikke er lagret ennå, speiles i localStorage. Krasjer nettleseren eller forsvinner
-// nettet før lagringen, hentes endringene fram igjen neste gang boka åpnes.
+// nettet før lagringen, hentes endringene fram igjen neste gang boka åpnes. Har andre
+// lagret boka siden, og kopien ikke lar seg flette uten at noe går tapt (eller den er
+// gammel), spørres brukeren først – en glemt kopi skal aldri overskrive andres arbeid.
 
 import { validateDoc } from '../../../../shared/book/model.js';
 import { applyAll } from '../../../../shared/book/ops.js';
@@ -24,28 +26,59 @@ import { merge3 } from './merge.js';
 export const SAVE_DELAY = 1500;
 /** Nye forsøk når nettet svikter: 2, 5, 15 og deretter hvert 30. sekund. */
 const RETRY_STEPS = [2000, 5000, 15000, 30000];
-/** Så mange konflikter på rad flettes før vi gir opp og ber brukeren prøve igjen. */
+/** Så mange konflikter på rad flettes og sendes med en gang; deretter venter vi litt mellom hvert forsøk. */
 const MAX_CONFLICTS = 3;
+/** Pausene etter MAX_CONFLICTS: 5, 15 og deretter hvert 30. sekund. */
+const CONFLICT_STEPS = [5000, 15000, 30000];
 /** Ventetid før det som ikke er lagret, skrives til localStorage. */
 const MIRROR_DELAY = 400;
+/** Eldre enn dette, og boka er lagret av andre siden: spør før kopien hentes fram. */
+const ASK_AFTER_MS = 24 * 60 * 60 * 1000;
 
-const pendingKey = (bookId) => `book:${bookId}:pending`;
+// Kopien hører til den som skrev den. Logger en annen inn på samme enhet (etter at den
+// første ble logget ut av tjeneren), skal de verken få den flettet inn eller lagret i sitt navn.
+const pendingKey = (bookId, userId) => `book:${bookId}:pending:${userId ?? 'ukjent'}`;
+// Utgaven før kopien fikk eier. Den kan ikke knyttes til noen, så den ryddes bort.
+const legacyKey = (bookId) => `book:${bookId}:pending`;
 
-/** Det som lå ulagret fra sist, som et dokument basert på serverens versjon – eller null. */
-function restorePending(bookId, book) {
-  const stored = getPref(pendingKey(bookId));
+const sameDoc = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+/** Er boka på tjeneren den samme som `sent`? Begge normaliseres likt, så nøkkelrekkefølgen ikke spiller inn. */
+function sameSaved(sent, onServer) {
+  try {
+    return sameDoc(validateDoc(sent), validateDoc(onServer));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Det som lå ulagret fra sist, som et dokument basert på serverens versjon – eller null.
+ * `ask`: kopien skal ikke tas i bruk uten at brukeren sier ja (se over).
+ * @returns {{ doc: object, lost: number, replaced: boolean, at: number, ask: boolean } | null}
+ */
+export function readPending(bookId, book, userId, now = Date.now()) {
+  setPref(legacyKey(bookId), null);
+  const key = pendingKey(bookId, userId);
+  const stored = getPref(key);
   if (!stored || typeof stored !== 'object' || !stored.mine || !stored.base) return null;
   try {
     const mine = validateDoc(stored.mine);
-    const result = stored.baseVersion === book.version ? { doc: mine, lost: 0 } : merge3(validateDoc(stored.base), mine, book.doc);
+    const same = stored.baseVersion === book.version;
+    const result = same ? { doc: mine, lost: 0, replaced: false } : merge3(validateDoc(stored.base), mine, book.doc);
     // Kom lagringen fram likevel (siden ble lukket mens svaret var på vei), er det ingenting å hente.
-    if (JSON.stringify(result.doc) === JSON.stringify(book.doc)) {
-      setPref(pendingKey(bookId), null);
+    if (sameDoc(result.doc, book.doc)) {
+      setPref(key, null);
       return null;
     }
-    return result;
+    const at = Number(stored.at) || 0;
+    // Samme versjon: kopien er bare mitt eget arbeid oppå det som er lagret, og trygg å
+    // hente fram. Ellers har andre lagret siden – da spør vi når flettingen ville tatt
+    // bort noe (et nytt forslag erstatter alle sidene) eller kopien er gammel og glemt.
+    const ask = !same && (result.replaced || result.lost > 0 || now - at > ASK_AFTER_MS);
+    return { doc: result.doc, lost: result.lost, replaced: Boolean(result.replaced), at, ask };
   } catch {
-    setPref(pendingKey(bookId), null);
+    setPref(key, null);
     return null;
   }
 }
@@ -64,15 +97,20 @@ export class EditorSession {
    * @param {object} options.book boka slik tjeneren ga den ({ id, version, doc })
    * @param {string} [options.userId] den innloggede, for å kjenne igjen egne lagringer fra et annet vindu
    * @param {(info: { name: string, self: boolean }) => Promise<'mine'|'theirs'>} [options.askReplace]
+   * @param {(info: { name: string, self: boolean, at: number, replaced: boolean, lost: number }) => Promise<'mine'|'theirs'>} [options.askRestore]
+   *   en ulagret kopi fra sist kan ikke hentes fram uten å ta bort noe av det andre har lagret
+   *   siden: hent den fram ('mine') eller behold den lagrede boka. Uten: den lagrede beholdes.
    */
-  constructor({ api, familyId, book, userId = null, askReplace = null }) {
+  constructor({ api, familyId, book, userId = null, askReplace = null, askRestore = null }) {
     this.api = api;
     this.familyId = familyId;
     this.bookId = book.id;
     this.userId = userId;
     this.askReplace = askReplace;
+    this.askRestore = askRestore;
     this.saved = book.doc;
     this.version = book.version;
+    this.updatedBy = book.updatedBy ?? null;
     this.listeners = new Set();
     this.timer = null;
     this.mirrorTimer = null;
@@ -81,21 +119,32 @@ export class EditorSession {
     this.retries = 0;
     this.conflicts = 0;
     this.disposed = false;
+    /**
+     * Dokumenter som ble sendt uten at vi fikk svar (nettet brøt). En slik lagring kan ha
+     * kommet fram likevel – da skal den kjennes igjen, ikke behandles som noen andres.
+     */
+    this.unconfirmed = [];
 
-    const restored = restorePending(this.bookId, book);
-    const start = restored && restored.doc !== book.doc ? restored.doc : book.doc;
+    const restored = readPending(this.bookId, book, userId);
+    // Kopien hentes fram som et vanlig angresteg oppå den lagrede boka: «Angre» tar den bort igjen.
+    const quiet = restored && !restored.ask ? restored : null;
+    const history = createHistory(book.doc);
     this.state = {
-      doc: start,
-      history: createHistory(start),
+      doc: book.doc,
+      history: quiet ? commit(history, quiet.doc) : history,
       version: this.version,
       canUndo: false,
       canRedo: false,
-      save: start === this.saved ? 'saved' : 'pending',
+      save: quiet ? 'pending' : 'saved',
       error: null,
       notice: null,
-      restored: start !== this.saved,
+      restored: Boolean(quiet),
     };
-    if (start !== this.saved) this.schedule(300);
+    this.set({});
+    if (quiet) this.schedule(300);
+    /** En kopi brukeren må svare på før den tas i bruk. */
+    this.offer = restored?.ask ? { ...restored, base: book.doc } : null;
+    if (this.offer) setTimeout(() => this.resolveOffer(), 0);
 
     this.onHidden = () => {
       if (document.visibilityState === 'hidden') {
@@ -175,6 +224,33 @@ export class EditorSession {
     this.set({ notice: null, restored: false });
   }
 
+  /** Spør om den ulagrede kopien fra sist skal hentes fram (se readPending). */
+  async resolveOffer() {
+    const offer = this.offer;
+    this.offer = null;
+    if (!offer || this.disposed) return;
+    const who = this.updatedBy;
+    const info = {
+      name: who?.name || 'Noen andre',
+      self: Boolean(who && this.userId && who.id === this.userId),
+      at: offer.at,
+      replaced: offer.replaced,
+      lost: offer.lost,
+    };
+    const choice = this.askRestore ? await this.askRestore(info) : 'theirs';
+    if (this.disposed) return;
+    if (choice !== 'mine') {
+      // Brukeren valgte den lagrede boka: kopien skal ikke spørres om igjen.
+      setPref(pendingKey(this.bookId, this.userId), null);
+      return;
+    }
+    // Flettingen ble gjort mot boka slik den var da editoren åpnet. Har brukeren rukket å
+    // endre noe (eller noe er lagret) i mellomtiden, flettes kopien inn i det som gjelder nå.
+    const doc = this.state.doc === offer.base ? offer.doc : merge3(offer.base, offer.doc, this.state.doc).doc;
+    this.edit(doc);
+    this.set({ restored: true, notice: offer.lost > 0 ? { ...info, lost: offer.lost } : null });
+  }
+
   changed() {
     if (this.state.save !== 'saving') this.set({ save: this.state.doc === this.saved ? 'saved' : 'pending', error: null });
     this.schedule(SAVE_DELAY);
@@ -196,11 +272,21 @@ export class EditorSession {
     return this.save();
   }
 
+  /** «Prøv igjen» fra feilbeskjeden: begynn tellingen av forsøk og konflikter på nytt. */
+  retry() {
+    this.retries = 0;
+    this.conflicts = 0;
+    return this.flush();
+  }
+
   /** Speiler det som ikke er lagret til localStorage – eller rydder når alt er lagret. */
   mirror() {
     clearTimeout(this.mirrorTimer);
     const doc = this.state.doc;
-    setPref(pendingKey(this.bookId), doc === this.saved ? null : { baseVersion: this.version, base: this.saved, mine: doc, at: Date.now() });
+    setPref(
+      pendingKey(this.bookId, this.userId),
+      doc === this.saved ? null : { baseVersion: this.version, base: this.saved, mine: doc, at: Date.now(), userId: this.userId },
+    );
   }
 
   async save() {
@@ -246,7 +332,11 @@ export class EditorSession {
       this.version = book.version;
       this.retries = 0;
       this.conflicts = 0;
+      this.unconfirmed = [];
     } catch (error) {
+      // Et klart nei (4xx) betyr at ingenting ble lagret. Ellers vet vi ikke.
+      const status = Number(error?.status) || 0;
+      if (status < 400 || status >= 500) this.unconfirmed = [...this.unconfirmed.slice(-4), sending];
       await this.failed(error);
     }
   }
@@ -272,10 +362,6 @@ export class EditorSession {
   /** Noen har lagret i mellomtiden: hent deres versjon og flett mine endringer inn i den. */
   async rebase(current) {
     this.conflicts += 1;
-    if (this.conflicts > MAX_CONFLICTS) {
-      this.set({ save: 'error', error: 'Boka endres mye akkurat nå. Prøv igjen om litt.' });
-      return;
-    }
     let fresh;
     try {
       fresh = (await this.api.book(this.familyId, this.bookId)).book;
@@ -284,6 +370,20 @@ export class EditorSession {
       return;
     }
     if (this.disposed) return;
+    this.updatedBy = fresh.updatedBy ?? this.updatedBy;
+    // Den «andre» lagringen var min egen: forrige forsøk kom fram, men svaret ble borte på
+    // veien (vanlig for store bøker på mobilnett). Da er det ingenting å flette – bare
+    // bygg videre på den, med angrehistorikken i behold.
+    const landed = this.unconfirmed.findLast((sent) => sameSaved(sent, fresh.doc));
+    this.unconfirmed = [];
+    if (landed) {
+      this.saved = landed;
+      this.version = fresh.version;
+      this.conflicts = 0;
+      this.again = true;
+      this.set({});
+      return;
+    }
     const who = fresh.updatedBy ?? current?.updatedBy ?? null;
     const info = { name: who?.name || 'Noen andre', self: Boolean(who && this.userId && who.id === this.userId) };
     let result = merge3(this.saved, this.state.doc, fresh.doc);
@@ -295,10 +395,22 @@ export class EditorSession {
     }
     this.saved = fresh.doc;
     this.version = fresh.version;
-    this.again = true;
     // Angrestegene hører til en versjon som ikke finnes lenger: å angre ville tatt bort
     // det de andre har gjort.
-    this.set({ history: createHistory(result.doc), notice: { ...info, lost: result.lost } });
+    const patch = { history: createHistory(result.doc), notice: { ...info, lost: result.lost } };
+    if (this.conflicts <= MAX_CONFLICTS) {
+      this.again = true;
+      this.set(patch);
+      return;
+    }
+    // Andre lagrer stadig rett før oss. I stedet for å gi opp (og bli stående med en
+    // gammel versjon som aldri kan lagres), venter vi litt lenger for hver gang og prøver
+    // igjen mot det som er ferskest.
+    const delay = CONFLICT_STEPS[Math.min(this.conflicts - MAX_CONFLICTS - 1, CONFLICT_STEPS.length - 1)];
+    this.set({ ...patch, save: 'retry', error: null });
+    this.mirror();
+    clearTimeout(this.timer);
+    if (!this.disposed) this.timer = setTimeout(() => this.save(), delay);
   }
 
   /** Editoren lukkes: lagre det som venter, og slipp alle lyttere. */

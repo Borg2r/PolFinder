@@ -51,6 +51,7 @@ export function changedLine(book, userId, now = Date.now()) {
   return who ? `Sist endret av ${who} ${when}` : `Sist endret ${when}`;
 }
 
+// Stegene er for den som lager bøker. Den som bare kan se, får én setning i stedet.
 const STEPS = [
   { icon: 'images', title: 'Samle året', text: 'Sitatene, milepælene og bildene dere legger inn, blir stoffet i boka.' },
   { icon: 'magic', title: 'Få et forslag', text: 'Minnebok setter sammen sidene for deg, måned for måned.' },
@@ -67,22 +68,25 @@ function Intro({ editable }) {
         <p class="bk-intro-text">
           ${editable
             ? 'Når året er omme, blir det dere har skrevet ned og tatt bilder av, til en fotobok.'
-            : 'Når noen i familien lager en bok av årets minner, dukker den opp her.'}
+            : 'Når noen i familien lager en bok av årets minner, dukker den opp her. Da kan du bla i den og skrive den ut.'}
         </p>
       </div>
-      <ol class="bk-steps">
-        ${STEPS.map(
-          (step, i) => html`
-            <li key=${step.title} class="bk-step">
-              <span class="bk-step-icon" aria-hidden="true"><${Icon} name=${step.icon} size=${20} /></span>
-              <span class="bk-step-body">
-                <span class="bk-step-title"><span class="bk-step-n">${i + 1}</span>${step.title}</span>
-                <span class="bk-step-text">${step.text}</span>
-              </span>
-            </li>
-          `,
-        )}
-      </ol>
+      ${editable &&
+      html`
+        <ol class="bk-steps">
+          ${STEPS.map(
+            (step, i) => html`
+              <li key=${step.title} class="bk-step">
+                <span class="bk-step-icon" aria-hidden="true"><${Icon} name=${step.icon} size=${20} /></span>
+                <span class="bk-step-body">
+                  <span class="bk-step-title"><span class="bk-step-n">${i + 1}</span>${step.title}</span>
+                  <span class="bk-step-text">${step.text}</span>
+                </span>
+              </li>
+            `,
+          )}
+        </ol>
+      `}
       ${editable && html`<div class="bk-intro-action"><${Button} variant="primary" size="lg" icon="book-plus" href="/boker/ny">Lag ny bok<//></div>`}
     </section>
   `;

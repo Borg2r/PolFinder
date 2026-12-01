@@ -24,7 +24,8 @@ export function createIdbStorage({ name = DB_NAME, factory } = {}) {
   let opening = null;
 
   function open() {
-    opening ??= new Promise((resolve, reject) => {
+    if (opening) return opening;
+    const current = new Promise((resolve, reject) => {
       // Selve oppslaget kan kaste (sperret lagring), ikke bare open().
       const idb = factory ?? globalThis.indexedDB;
       if (!idb) throw new Error('IndexedDB finnes ikke');
@@ -39,7 +40,12 @@ export function createIdbStorage({ name = DB_NAME, factory } = {}) {
         // En nyere utgave av appen i en annen fane vil oppgradere: slipp taket, og åpne på nytt ved neste kall.
         db.onversionchange = () => {
           db.close();
-          opening = null;
+          if (opening === current) opening = null;
+        };
+        // Nettleseren kan stenge forbindelsen selv (kjent i Safari etter at appen har ligget
+        // i bakgrunnen). Da må neste kall åpne en ny, ikke bruke den døde for alltid.
+        db.onclose = () => {
+          if (opening === current) opening = null;
         };
         resolve(db);
       };
@@ -47,16 +53,31 @@ export function createIdbStorage({ name = DB_NAME, factory } = {}) {
       request.onblocked = () => reject(new Error('IndexedDB er opptatt'));
     }).catch((error) => {
       // Ikke husk feilen for alltid: lagringen kan være tilbake neste gang.
-      opening = null;
+      if (opening === current) opening = null;
       throw error;
     });
-    return opening;
+    opening = current;
+    return current;
   }
 
-  /** Kjører `work` i én transaksjon og venter til den er trygt skrevet. */
+  /**
+   * Kjører `work` i én transaksjon og venter til den er trygt skrevet. Er forbindelsen
+   * stengt under oss (InvalidStateError), åpnes en ny og det prøves én gang til.
+   */
   async function transact(stores, mode, work) {
+    try {
+      return await attempt(stores, mode, work);
+    } catch (error) {
+      if (error?.name !== 'InvalidStateError') throw error;
+      opening = null;
+      return attempt(stores, mode, work);
+    }
+  }
+
+  async function attempt(stores, mode, work) {
     const db = await open();
     return new Promise((resolve, reject) => {
+      // Kaster (InvalidStateError) når forbindelsen er stengt – det blir en avvisning her.
       const tx = db.transaction(stores, mode);
       let result;
       tx.oncomplete = () => resolve(result);

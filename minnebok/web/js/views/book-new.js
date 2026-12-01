@@ -264,7 +264,7 @@ export function BookNewView() {
 
           ${children.length > 1 &&
           html`
-            <${Step} n="2" title="Hvem handler den om?" hint="Velger du noen av barna, tas bare minnene som er merket med dem med.">
+            <${Step} n="2" title="Hvem handler den om?" hint="Velger du noen av barna, kommer bare minnene deres med.">
               <div class="bk-kids">
                 <${Chip} selected=${childIds.length === 0} icon="users" onClick=${() => setChildIds([])}>Hele familien<//>
                 <${ChildChips} value=${childIds} onChange=${setChildIds} label="Barn" />

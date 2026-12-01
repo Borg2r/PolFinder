@@ -3,6 +3,9 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { ConfigError, loadConfig } from '../server/config.js';
 import { checkOrigin, clientIp, securityHeaders } from '../server/http/security.js';
 import { maskEmail } from '../server/log.js';
@@ -58,6 +61,21 @@ test('X-Forwarded-For brukes bare når vi står bak en proxy vi stoler på', () 
   assert.equal(clientIp(request('GET', {}, '::ffff:127.0.0.1'), { trustProxy: 0 }), '127.0.0.1');
 });
 
+test('IPv6 telles per /64-nett: én maskin kan ikke bytte seg rundt grensene per IP', () => {
+  const net = '2001:db8:1:2::/64';
+  for (const address of ['2001:db8:1:2::1', '2001:db8:1:2::208', '2001:0DB8:0001:0002:ffff:ffff:ffff:ffff', '2001:db8:1:2:a:b:c:d%eth0']) {
+    assert.equal(clientIp(request('GET', {}, address), { trustProxy: 0 }), net, address);
+  }
+  assert.equal(clientIp(request('GET', { 'x-forwarded-for': '2001:db8:1:2:dead:beef::1' }), { trustProxy: 1 }), net);
+  assert.equal(clientIp(request('GET', {}, '2001:db8:1:3::1'), { trustProxy: 0 }), '2001:db8:1:3::/64');
+  assert.equal(clientIp(request('GET', {}, '::1'), { trustProxy: 0 }), '0:0:0:0::/64');
+  assert.equal(clientIp(request('GET', {}, '2001:db8::'), { trustProxy: 0 }), '2001:db8:0:0::/64');
+  assert.equal(clientIp(request('GET', {}, '64:ff9b:1:2::192.0.2.1'), { trustProxy: 0 }), '64:ff9b:1:2::/64');
+  assert.equal(clientIp(request('GET', {}, '1:2:3:4:5:6:192.0.2.1'), { trustProxy: 0 }), '1:2:3:4::/64');
+  // IPv4 er som før.
+  assert.equal(clientIp(request('GET', {}, '198.51.100.7'), { trustProxy: 0 }), '198.51.100.7');
+});
+
 test('sikkerhetshoder: streng CSP på sider, enda strengere på API-svar, HSTS bare på https', () => {
   const page = securityHeaders(config, false);
   assert.match(page['content-security-policy'], /default-src 'self'/);
@@ -107,6 +125,27 @@ test('oppsett: produksjon nekter å starte usikkert', () => {
   refuses({ ...prod, MAIL_PROVIDER: undefined }, /console/);
   refuses({ ...prod, MINNEBOK_DEV: '1' }, /MINNEBOK_DEV/);
   refuses({ ...prod, PUBLIC_URL: 'http://minnebok.example.no' }, /https/);
+  // En linje som falt ut av .env, skal ikke gi lenker til localhost og en kjeks uten Secure.
+  refuses({ ...prod, PUBLIC_URL: undefined }, /PUBLIC_URL må settes/);
+  refuses({ ...prod, PUBLIC_URL: '' }, /PUBLIC_URL må settes/);
+  // Satt med vilje til localhost (prøve produksjonsoppsettet på egen maskin) går fortsatt.
+  assert.equal(loadConfig({ ...base, ...prod, PUBLIC_URL: 'http://localhost:8787' }).origin, 'http://localhost:8787');
+});
+
+test('oppsett: en DATA_DIR som ikke kan brukes, gir en forståelig melding – ikke en rå feil fra Node', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'minnebok-config-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, 'en-fil');
+  writeFileSync(file, 'x');
+  refuses({ DATA_DIR: join(file, 'data') }, /^DATA_DIR \(.+\) kan ikke brukes: en del av stien er en fil/);
+  refuses({ DATA_DIR: file }, /^DATA_DIR \(.+\) kan ikke brukes: det finnes en fil/);
+  // Også når hemmeligheten ikke lar seg lese.
+  const odd = join(root, 'odd');
+  mkdirSync(join(odd, 'secret'), { recursive: true });
+  refuses({ DATA_DIR: odd }, /^DATA_DIR \(.+\) kan ikke brukes: det ligger en mappe der en fil skulle vært/);
+  // En mappe som ikke finnes ennå, lages.
+  const fresh = join(root, 'ny', 'data');
+  assert.equal(loadConfig({ DATA_DIR: fresh }).dataDir, fresh);
 });
 
 test('oppsett: skrivefeil gir forståelige meldinger', () => {

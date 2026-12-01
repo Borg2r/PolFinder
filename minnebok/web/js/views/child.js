@@ -43,6 +43,14 @@ const EMPTY = {
   photo: { icon: 'camera', title: 'Ingen bilder ennå', text: 'Bildene du legger inn av barnet, samles her.' },
 };
 
+/** Til den som bare kan se (besteforeldre): ikke be dem gjøre noe de ikke kan. */
+function emptyText(type, name, editable) {
+  if (editable) return EMPTY[type].text;
+  if (type === 'milestone') return `Når noen skriver ned noe ${name} har klart, dukker det opp her – med alderen ved siden av.`;
+  if (type === 'quote') return `Når noen skriver ned noe ${name} har sagt, dukker det opp her.`;
+  return `Når noen legger inn bilder av ${name}, samles de her.`;
+}
+
 // ---------- Henting av minnene ----------
 
 /**
@@ -199,7 +207,7 @@ function TabPanel({ type, list, child, editable, onMore, onRetry }) {
         compact
         icon=${empty.icon}
         title=${empty.title}
-        text=${empty.text}
+        text=${emptyText(type, child.name, editable)}
         action=${editable &&
         !child.archived &&
         html`<${Button} icon="plus" onClick=${() => openCapture(type, { childIds: [child.id] })}>
@@ -387,7 +395,7 @@ function EditChildSheet({ child, close }) {
           ${photoError && html`<p class="field-error child-edit-photo-error" role="alert"><${Icon} name="alert" size=${16} />${photoError}</p>`}
         </div>
 
-        <${ChildFields} draft=${draft} onChange=${setDraft} errors=${errors} nameRef=${nameRef} />
+        <${ChildFields} draft=${draft} onChange=${setDraft} errors=${errors} setErrors=${setErrors} nameRef=${nameRef} />
 
         <div class="child-edit-more">
           <div class="child-edit-row">

@@ -97,6 +97,20 @@ function avatarOf(db, familyId, value) {
   return media.id;
 }
 
+// Et profilbilde som ingen barn bruker lenger, er ute av bruk fra nå av, og ryddes bort
+// et døgn senere (se routes/media.js). Brukes det av et annet barn, står det.
+function releaseAvatar(db, familyId, mediaId, now) {
+  if (!mediaId) return;
+  db.run(
+    `UPDATE media SET detached_at = ?
+      WHERE id = ? AND family_id = ? AND entry_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM children c WHERE c.family_id = media.family_id AND c.avatar_media_id = media.id)`,
+    now,
+    mediaId,
+    familyId,
+  );
+}
+
 // Tidspunktet barnet ble arkivert beholdes om «arkivert» sendes en gang til.
 function archivedAtOf(value, current, now) {
   if (typeof value !== 'boolean') throw new v.ValidationError('archived', 'Ugyldig verdi.');
@@ -182,6 +196,7 @@ export default function register(router, services) {
         cid,
         familyId,
       );
+      if (next.avatar_media_id !== current.avatar_media_id) releaseAvatar(db, familyId, current.avatar_media_id, now);
       return findChild(db, familyId, cid);
     });
     return json({ child: toApi(row) });
@@ -191,9 +206,16 @@ export default function register(router, services) {
   // (entry_children følger barnet). Appen foreslår heller å arkivere.
   router.delete('/api/families/:fid/children/:cid', { access: 'owner' }, (ctx) => {
     const { cid } = ctx.params;
-    const removed = isUuid(cid)
-      ? db.run('DELETE FROM children WHERE id = ? AND family_id = ?', cid, ctx.family.id).changes
-      : 0;
+    const familyId = ctx.family.id;
+    const removed =
+      isUuid(cid) &&
+      db.tx(() => {
+        const child = db.get('SELECT avatar_media_id FROM children WHERE id = ? AND family_id = ?', cid, familyId);
+        if (!child) return false;
+        db.run('DELETE FROM children WHERE id = ? AND family_id = ?', cid, familyId);
+        releaseAvatar(db, familyId, child.avatar_media_id, ctx.now());
+        return true;
+      });
     if (!removed) throw notFound();
     return empty();
   });

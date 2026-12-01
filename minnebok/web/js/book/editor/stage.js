@@ -8,7 +8,7 @@
 
 import { formatOf, pageSide } from '/shared/book/formats.js';
 import { resolveSlot } from '/shared/book/model.js';
-import { slotRect, templateOf } from '/shared/book/templates.js';
+import { isBarePage, slotRect, templateOf } from '/shared/book/templates.js';
 import { pageAspect, PageView, slotLabel } from '../page-view.js';
 import { Icon } from '../../icons.js';
 import { html, useMemo } from '../../lib/ui.js';
@@ -25,8 +25,9 @@ export function slotBoxes(doc, index, width) {
   const side = pageSide(index, doc.pages.length);
   const height = width * pageAspect(format);
   const k = width / 100;
+  const bare = isBarePage(page);
   return template.slots.map((slot, i) => {
-    const r = slotRect(template, i, format, side);
+    const r = slotRect(template, i, format, side, { bare });
     const left = Math.max(0, r.x * k);
     const top = Math.max(0, r.y * k);
     const right = Math.min(width, (r.x + r.w) * k);

@@ -3,6 +3,16 @@
 //
 // Et minne får ID-en sin i nettleseren og lagres med PUT. Da kan telefonen sende det
 // samme minnet på nytt etter et brudd på forbindelsen uten at det blir to av det.
+//
+// Flere i familien kan endre det samme minnet, og en PUT erstatter alt. Derfor sier
+// appen hva den bygger på:
+//   createOnly: true      – et nytt minne fra utboksen. Finnes det fra før, var det et
+//                           tidligere forsøk som kom fram; det som er gjort med minnet
+//                           siden (endret eller slettet av en annen), blir stående.
+//   baseUpdatedAt: «…»    – en endring av minnet slik det så ut da. Har noen andre lagret
+//                           noe annet i mellomtiden, svarer vi 409 med minnet slik det er nå.
+// Stjernen settes med PATCH og rører ikke resten. En PUT uten noen av delene erstatter
+// minnet uten å spørre, slik den alltid har gjort.
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { addDays, isIsoDate } from '../../shared/dates.js';
@@ -93,6 +103,20 @@ function parseLimit(value) {
   if (value === null || value === '') return DEFAULT_LIMIT;
   if (!/^\d{1,4}$/.test(value)) throw invalid('limit', 'Antallet er ikke gyldig.');
   return v.integer(Number(value), 'limit', { min: 1, max: MAX_LIMIT, label: 'Antallet' });
+}
+
+/** Hva en PUT bygger på (se øverst i fila). */
+function parseBasis(body) {
+  const createOnly = v.boolean(body.createOnly, 'createOnly');
+  let baseUpdatedAt = null;
+  if (body.baseUpdatedAt !== undefined && body.baseUpdatedAt !== null) {
+    if (typeof body.baseUpdatedAt !== 'string' || body.baseUpdatedAt.length > 40) {
+      throw invalid('baseUpdatedAt', 'Ugyldig verdi.');
+    }
+    baseUpdatedAt = body.baseUpdatedAt;
+  }
+  if (createOnly && baseUpdatedAt !== null) throw invalid('createOnly', 'Et nytt minne kan ikke bygge på en tidligere versjon.');
+  return { createOnly, baseUpdatedAt };
 }
 
 function parseFlag(value, field) {
@@ -258,22 +282,25 @@ export default function register(router, services) {
 
   // ---------- Lagring ----------
 
-  // Meldingene sier aldri om en ukjent ID finnes i en annen familie: herfra ser det
-  // likt ut som om den aldri har eksistert.
-  function checkChildren(fid, childIds) {
-    if (childIds.length === 0) return;
-    const known = db.get(
-      'SELECT COUNT(*) AS n FROM children WHERE family_id = ? AND id IN (SELECT value FROM json_each(?))',
-      fid,
-      idList(childIds),
-    ).n;
-    if (known !== childIds.length) throw invalid('childIds', 'Fant ikke alle barna. Noen kan være slettet.');
+  // Barn som ikke finnes i familien, hoppes over i stedet for å avvise hele minnet. Et
+  // minne som ble skrevet uten nett, kan være merket med et barn som er slettet før det
+  // kom fram – det skal ikke bli stående fast i utboksen av den grunn. En ID fra en annen
+  // familie behandles likt: herfra ser den ut som om den aldri har eksistert, og den kan
+  // uansett ikke havne i minnet (se setChildren).
+  function knownChildren(fid, childIds) {
+    if (childIds.length === 0) return [];
+    const known = new Set(
+      db
+        .all('SELECT id FROM children WHERE family_id = ? AND id IN (SELECT value FROM json_each(?))', fid, idList(childIds))
+        .map((row) => row.id),
+    );
+    return childIds.filter((id) => known.has(id));
   }
 
   function checkMedia(fid, eid, mediaIds) {
     if (mediaIds.length === 0) return;
     const rows = db.all(
-      `SELECT m.entry_id,
+      `SELECT m.id, m.entry_id,
               (m.thumb_bytes IS NOT NULL AND m.medium_bytes IS NOT NULL AND m.full_bytes IS NOT NULL) AS complete,
               EXISTS (SELECT 1 FROM children c WHERE c.family_id = m.family_id AND c.avatar_media_id = m.id) AS avatar
          FROM media m
@@ -281,8 +308,14 @@ export default function register(router, services) {
       fid,
       idList(mediaIds),
     );
-    if (rows.length !== mediaIds.length || rows.some((row) => !row.complete)) {
-      throw invalid('mediaIds', 'Et av bildene mangler eller er ikke ferdig lastet opp.');
+    // Et bilde som mangler, kan være ryddet bort fordi minnet lot vente på seg (se
+    // media.js). Utboksen har det fortsatt på telefonen og kan laste det opp på nytt –
+    // derfor en egen kode, og lista over hvilke. Et bilde i en annen familie står på
+    // lista som et hvilket som helst ukjent bilde.
+    const ready = new Set(rows.filter((row) => row.complete).map((row) => row.id));
+    const missing = mediaIds.filter((id) => !ready.has(id));
+    if (missing.length > 0) {
+      throw conflict('Et av bildene mangler eller er ikke ferdig lastet opp.', 'media_missing', { field: 'mediaIds', missing });
     }
     if (rows.some((row) => row.entry_id !== null && row.entry_id !== eid)) {
       throw invalid('mediaIds', 'Et av bildene er allerede brukt i et annet minne.');
@@ -310,12 +343,14 @@ export default function register(router, services) {
     );
   }
 
-  function setMedia(fid, eid, mediaIds) {
+  function setMedia(fid, eid, mediaIds, now) {
     const ids = idList(mediaIds);
-    // Bilder som er tatt ut av minnet, blir stående uten tilhørighet og ryddes bort senere.
+    // Bilder som er tatt ut av minnet, blir stående uten tilhørighet og ryddes bort et
+    // døgn senere (se media.js).
     db.run(
-      `UPDATE media SET entry_id = NULL, position = 0
+      `UPDATE media SET entry_id = NULL, position = 0, detached_at = ?
         WHERE +family_id = ? AND entry_id = ? AND id NOT IN (SELECT value FROM json_each(?))`,
+      now,
       fid,
       eid,
       ids,
@@ -323,7 +358,8 @@ export default function register(router, services) {
     // Plassen i minnet er plassen i lista (json_each gir den som «key»).
     db.run(
       `UPDATE media
-          SET entry_id = ?, position = (SELECT wanted.key FROM json_each(?) AS wanted WHERE wanted.value = media.id)
+          SET entry_id = ?, position = (SELECT wanted.key FROM json_each(?) AS wanted WHERE wanted.value = media.id),
+              detached_at = NULL
         WHERE +family_id = ? AND id IN (SELECT value FROM json_each(?))`,
       eid,
       ids,
@@ -334,9 +370,11 @@ export default function register(router, services) {
 
   /**
    * Oppretter eller oppdaterer minnet. Alt skjer i én transaksjon, så et minne aldri blir
-   * stående halvt lagret. Returnerer true når minnet er nytt.
+   * stående halvt lagret.
+   * @returns {'created'|'saved'|'kept'|'gone'} kept/gone: createOnly, og minnet fantes
+   *   fra før (gone: det er slettet siden)
    */
-  function save(ctx, eid, input) {
+  function save(ctx, eid, requested, { createOnly, baseUpdatedAt }) {
     const fid = ctx.family.id;
     return db.tx(() => {
       confirmRole(db, ctx, 'editor');
@@ -344,11 +382,16 @@ export default function register(router, services) {
       // minnet deres røres ikke.
       if (db.get('SELECT 1 AS taken FROM entries WHERE id = ? AND family_id <> ?', eid, fid)) throw notFound();
       const current = db.get(
-        'SELECT type, date, text, note, favorite, deleted_at FROM entries WHERE id = ? AND family_id = ?',
+        'SELECT type, date, text, note, favorite, updated_at, deleted_at FROM entries WHERE id = ? AND family_id = ?',
         eid,
         fid,
       );
-      checkChildren(fid, input.childIds);
+      if (createOnly && current) return current.deleted_at === null ? 'kept' : 'gone';
+      // En endring av et minne som er slettet i mellomtiden, skal ikke hente det tilbake.
+      if (baseUpdatedAt !== null && (!current || current.deleted_at !== null)) {
+        throw notFound('Minnet finnes ikke lenger. Noen kan ha slettet det.');
+      }
+      const input = { ...requested, childIds: knownChildren(fid, requested.childIds) };
       checkMedia(fid, eid, input.mediaIds);
 
       const now = ctx.now();
@@ -374,8 +417,8 @@ export default function register(router, services) {
           now,
         );
         setChildren(fid, eid, input.childIds);
-        setMedia(fid, eid, input.mediaIds);
-        return true;
+        setMedia(fid, eid, input.mediaIds, now);
+        return 'created';
       }
 
       const currentChildIds = db
@@ -400,10 +443,15 @@ export default function register(router, services) {
         sameOrder(currentMediaIds, input.mediaIds);
       // Samme innhold en gang til (telefonen fikk aldri svaret og prøver igjen): ingenting
       // skrives, og «sist endret» blir stående.
-      if (unchanged) return false;
+      if (unchanged) return 'saved';
+      // Noen andre har lagret siden denne versjonen ble hentet. Det de gjorde, skal ikke
+      // forsvinne i det stille: appen får minnet slik det er nå, og fletter inn eller spør.
+      if (baseUpdatedAt !== null && iso(current.updated_at) !== baseUpdatedAt) {
+        throw conflict('Noen andre har endret minnet mens du skrev.', 'entry_conflict', { current: findEntry(fid, eid) });
+      }
 
       // Hvem som opprettet minnet og når, endres aldri. Et slettet minne som lagres på
-      // nytt, er ikke slettet lenger.
+      // nytt uten å si hva det bygger på, er ikke slettet lenger.
       db.run(
         `UPDATE entries SET type = ?, date = ?, text = ?, note = ?, favorite = ?, updated_at = ?, deleted_at = NULL
           WHERE id = ? AND family_id = ?`,
@@ -417,16 +465,43 @@ export default function register(router, services) {
         fid,
       );
       setChildren(fid, eid, input.childIds);
-      setMedia(fid, eid, input.mediaIds);
-      return false;
+      setMedia(fid, eid, input.mediaIds, now);
+      return 'saved';
     });
   }
 
   router.put('/api/families/:fid/entries/:eid', { access: 'editor' }, async (ctx) => {
     const eid = v.uuid(ctx.params.eid, 'id');
-    const input = parseEntry(await ctx.readJson(), ctx.now());
-    const created = save(ctx, eid, input);
-    return json({ entry: findEntry(ctx.family.id, eid) }, created ? 201 : 200);
+    const body = await ctx.readJson();
+    const input = parseEntry(body, ctx.now());
+    const outcome = save(ctx, eid, input, parseBasis(body));
+    // «gone»: minnet kom fram tidligere, men er slettet siden. Utboksen er ferdig med det.
+    return json({ entry: outcome === 'gone' ? null : findEntry(ctx.family.id, eid) }, outcome === 'created' ? 201 : 200);
+  });
+
+  // Stjernen alene. Den rører ikke resten av minnet, så et trykk på et kort som er hentet
+  // for en stund siden, kan ikke ta bort det en annen har skrevet i mellomtiden.
+  router.patch('/api/families/:fid/entries/:eid', { access: 'editor' }, async (ctx) => {
+    const { eid } = ctx.params;
+    const body = await ctx.readJson();
+    if (typeof body.favorite !== 'boolean') throw invalid('favorite', 'Ugyldig verdi.');
+    const fid = ctx.family.id;
+    db.tx(() => {
+      confirmRole(db, ctx, 'editor');
+      const result = isUuid(eid)
+        ? db.run(
+            `UPDATE entries SET favorite = ?, updated_at = ?
+              WHERE id = ? AND family_id = ? AND deleted_at IS NULL AND favorite <> ?`,
+            body.favorite ? 1 : 0,
+            ctx.now(),
+            eid,
+            fid,
+            body.favorite ? 1 : 0,
+          )
+        : { changes: 0 };
+      if (result.changes === 0 && !(isUuid(eid) && findEntry(fid, eid))) throw notFound();
+    });
+    return json({ entry: findEntry(fid, eid) });
   });
 
   // Sletting kan angres: minnet merkes som slettet og forsvinner for godt først etter en
@@ -518,7 +593,17 @@ export default function register(router, services) {
   // tilhørigheten sin (entry_id blir NULL) og tas av bilderyddingen, som kjører rett etter.
   // Gjelder alle familier: dette er tjenerens egen rydding, ikke noe en bruker ber om.
   services.onMaintenance(() => {
-    const purged = db.run('DELETE FROM entries WHERE deleted_at IS NOT NULL AND deleted_at < ?', clock() - TRASH_KEEP_MS).changes;
+    const cutoff = clock() - TRASH_KEEP_MS;
+    const purged = db.tx(() => {
+      // Bildene har ventet i papirkurven sammen med minnet sitt. De regnes som tatt ut av
+      // bruk da minnet ble slettet, så bilderyddingen tar dem med en gang.
+      db.run(
+        `UPDATE media SET detached_at = (SELECT e.deleted_at FROM entries e WHERE e.id = media.entry_id)
+          WHERE entry_id IN (SELECT id FROM entries WHERE deleted_at IS NOT NULL AND deleted_at < ?)`,
+        cutoff,
+      );
+      return db.run('DELETE FROM entries WHERE deleted_at IS NOT NULL AND deleted_at < ?', cutoff).changes;
+    });
     if (purged > 0) log.info(`Fjernet ${purged} slettede minner for godt`);
   });
 }

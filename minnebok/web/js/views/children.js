@@ -138,10 +138,21 @@ export function childErrors(failure) {
 
 /**
  * Feltene for et barn: navn, fødselsdato og farge.
- * @param {{ draft: { name: string, birthdate: string, color: string }, onChange: (draft: object) => void, errors?: object, nameRef?: object, autofocus?: boolean }} props
+ * @param {{ draft: { name: string, birthdate: string, color: string }, onChange: (draft: object) => void, errors?: object,
+ *   setErrors?: (update: (errors: object) => object) => void, nameRef?: object, autofocus?: boolean }} props
+ *   setErrors: feilen ved et felt tas bort så snart feltet rettes – ellers står det rødt
+ *   med en gammel melding til neste forsøk.
  */
-export function ChildFields({ draft, onChange, errors = {}, nameRef, autofocus = false }) {
-  const set = (patch) => onChange({ ...draft, ...patch });
+export function ChildFields({ draft, onChange, errors = {}, setErrors, nameRef, autofocus = false }) {
+  const set = (patch) => {
+    onChange({ ...draft, ...patch });
+    if (!setErrors || !Object.keys(patch).some((key) => errors[key])) return;
+    setErrors((old) => {
+      const next = { ...old };
+      for (const key of Object.keys(patch)) delete next[key];
+      return next;
+    });
+  };
   return html`
     <${Field} label="Navn" error=${errors.name}>
       <${TextInput}
@@ -215,7 +226,7 @@ export function AddChildSheet({ close }) {
     >
       <form id=${formId} class="child-form" onSubmit=${save} novalidate>
         ${errors.form && html`<${Banner} tone="danger">${errors.form}<//>`}
-        <${ChildFields} draft=${draft} onChange=${setDraft} errors=${errors} nameRef=${nameRef} autofocus />
+        <${ChildFields} draft=${draft} onChange=${setDraft} errors=${errors} setErrors=${setErrors} nameRef=${nameRef} autofocus />
       </form>
     <//>
   `;

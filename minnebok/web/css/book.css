@@ -53,7 +53,8 @@
   /* Varm og håndskrevet: kremfarget papir, håndskrift og bilder med hvit kant. */
   --mb-paper: #faf4e8;
   --mb-ink: #3a2e28;
-  --mb-muted: #8a7a6b;
+  /* Navn, alder og dato står smått: minst 4,5:1 mot papiret, som i de andre temaene. */
+  --mb-muted: #6f604f;
   --mb-accent: #c2573a;
   --mb-rule: #e4d9c5;
 
@@ -168,7 +169,9 @@
   top: var(--mb-inset-screen, 0);
 }
 
-.mb-page p {
+/* :where() gir null spesifisitet: nullstillingen skal ikke slå ut egne marger som
+   .mb-text__note (avstanden mellom sitatet og notatet under). */
+.mb-page :where(p) {
   margin: 0;
 }
 

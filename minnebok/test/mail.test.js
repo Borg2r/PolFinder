@@ -45,7 +45,7 @@ async function mailError(promise) {
 test('e-posten med engangskoden: koden først i emnet, og alt som trengs i teksten', () => {
   const mail = loginCodeMail({ code: '012345', origin: ORIGIN, minutes: 10 });
   // Koden først, så den kan leses i varselet på telefonen.
-  assert.equal(mail.subject, '012345 er koden din til Minneboka');
+  assert.equal(mail.subject, '012345 er koden din til Minnebok');
   assert.equal(/\b\d{6}\b/.exec(mail.text)[0], '012345');
   assert.match(mail.text, /varer i 10 minutter/);
   assert.match(mail.text, /kan bare brukes én gang/);
@@ -82,8 +82,8 @@ test('e-postene er selvstendige og lesbare i mørk modus', () => {
 
 test('invitasjonen sier hvem som inviterte, til hvilken minnebok, og hvordan en logger inn', () => {
   const mail = inviteMail({ inviterName: 'Kari Hansen', familyName: 'Familien Hansen', origin: ORIGIN });
-  assert.equal(mail.subject, 'Kari Hansen har lagt deg til i minneboka «Familien Hansen»');
-  assert.ok(mail.text.includes('Kari Hansen har lagt deg til i minneboka «Familien Hansen»'));
+  assert.equal(mail.subject, 'Kari Hansen har invitert deg til minneboka «Familien Hansen»');
+  assert.ok(mail.text.includes('Kari Hansen har invitert deg til minneboka «Familien Hansen»'));
   assert.ok(mail.text.includes(`Åpne ${ORIGIN}`));
   assert.match(mail.text, /Logg inn med e-postadressen denne e-posten kom til/);
   assert.match(mail.text, /engangskode/);
@@ -95,7 +95,7 @@ test('invitasjonen sier hvem som inviterte, til hvilken minnebok, og hvordan en 
 
   // En bruker som ennå ikke har skrevet inn navnet sitt.
   const anonymous = inviteMail({ inviterName: '', familyName: 'Hansen', origin: ORIGIN });
-  assert.equal(anonymous.subject, 'Noen i familien har lagt deg til i minneboka «Hansen»');
+  assert.equal(anonymous.subject, 'Noen i familien har invitert deg til minneboka «Hansen»');
 });
 
 test('navn skrevet av brukere kan ikke gjøre invitasjonen til noe annet enn en invitasjon', () => {

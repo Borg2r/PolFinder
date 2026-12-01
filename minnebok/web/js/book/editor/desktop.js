@@ -33,8 +33,25 @@ function Strip({ ed }) {
   const height = Math.round(thumb * pageAspect(doc.format));
 
   useEffect(() => {
-    listRef.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+    const here = listRef.current?.querySelector('[aria-current="page"]');
+    here?.scrollIntoView({ block: 'nearest' });
+    // Flyttet med piltastene: fokus følger siden som nå er valgt.
+    if (listRef.current?.contains(document.activeElement) && document.activeElement !== here) here?.focus({ preventScroll: true });
   }, [ed.index]);
+
+  // Sidelista er ett stopp for Tab (bare siden som er valgt, kan få fokus); piltastene,
+  // Home og End blar. Ellers måtte tastaturet gjennom hver eneste side for å nå oppslaget.
+  const onKeyDown = (event) => {
+    const last = doc.pages.length - 1;
+    const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[event.key];
+    let to = null;
+    if (step) to = Math.max(0, Math.min(last, ed.index + step));
+    else if (event.key === 'Home') to = 0;
+    else if (event.key === 'End') to = last;
+    if (to === null) return;
+    event.preventDefault();
+    if (to !== ed.index) ed.goTo(to);
+  };
 
   const startDrag = (event, page, i) => {
     if (ed.readOnly || i === 0 || i === doc.pages.length - 1) return;
@@ -72,7 +89,7 @@ function Strip({ ed }) {
 
   return html`
     <nav class="ed-strip" aria-label="Sidene i boka">
-      <ol class="ed-strip-list" ref=${listRef}>
+      <ol class="ed-strip-list" ref=${listRef} onKeyDown=${onKeyDown}>
         ${spreads.map((pair) => {
           const current = pair.includes(ed.index);
           const single = pair.length === 1;
@@ -89,6 +106,7 @@ function Strip({ ed }) {
                     type="button"
                     class=${cx('ed-strip-page', here && 'is-here', drop?.id === page.id && (drop.after ? 'is-drop-after' : 'is-drop-before'))}
                     data-page-id=${page.id}
+                    tabindex=${here ? '0' : '-1'}
                     aria-current=${here ? 'page' : undefined}
                     aria-label=${`${pageName(i, doc.pages.length)}${w && w.severity !== 'info' ? ', har noe å se på' : ''}`}
                     onPointerDown=${(event) => startDrag(event, page, i)}
@@ -299,6 +317,13 @@ function SlotSection({ ed }) {
   const { sel, selResolved: r } = ed;
   if (!sel || !r) return null;
   const ok = r.state === 'ok';
+  if (r.state === 'stale' && r.reason === 'unresolved') {
+    return html`
+      <${Section} title="Fikk ikke hentet minnet" class="ed-slot-section">
+        <p class="ed-hint">Minnet er ikke slettet, men det kunne ikke hentes nå. Sjekk at du er på nett, så kommer det tilbake.</p>
+      <//>
+    `;
+  }
   if (r.state === 'stale') {
     return html`
       <${Section} title="Minnet er slettet" class="ed-slot-section">

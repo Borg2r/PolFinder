@@ -59,7 +59,7 @@ function page(title, body) {
 <body style="margin:0;padding:24px 16px;font-family:${FONT};font-size:16px;line-height:1.5">
 <div style="max-width:440px;margin:0 auto">
 ${body}
-<p class="muted" style="${MUTED}">Hilsen Minneboka</p>
+<p class="muted" style="${MUTED}">Hilsen Minnebok</p>
 </div>
 </body>
 </html>
@@ -71,8 +71,8 @@ ${body}
  * varselet på telefonen uten å åpne e-posten.
  */
 export function loginCodeMail({ code, origin, minutes = 10 }) {
-  const subject = `${code} er koden din til Minneboka`;
-  const text = `Koden din til Minneboka er:
+  const subject = `${code} er koden din til Minnebok`;
+  const text = `Koden din til Minnebok er:
 
     ${code}
 
@@ -80,7 +80,7 @@ Skriv den inn i appen for å logge inn. Koden varer i ${minutes} minutter og kan
 
 Var det ikke du som ba om koden? Da kan du se bort fra denne e-posten. Ingen kommer inn uten koden, så ikke gi den til andre.
 
-Hilsen Minneboka
+Hilsen Minnebok
 ${origin}
 `;
   const codeBox =
@@ -88,7 +88,7 @@ ${origin}
     "font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Courier New',monospace;font-size:32px;font-weight:700;letter-spacing:6px";
   const html = page(
     escapeHtml(subject),
-    `<p style="${P}">Koden din til Minneboka er:</p>
+    `<p style="${P}">Koden din til Minnebok er:</p>
 <p class="box" style="${codeBox}">${escapeHtml(code)}</p>
 <p style="${P}">Skriv den inn i appen for å logge inn. Koden varer i ${escapeHtml(minutes)} minutter og kan bare brukes én gang.</p>
 <p class="muted" style="${MUTED}">Var det ikke du som ba om koden? Da kan du se bort fra denne e-posten. Ingen kommer inn uten koden, så ikke gi den til andre.</p>`,
@@ -97,16 +97,17 @@ ${origin}
 }
 
 /**
- * E-posten til en som er lagt til i en minnebok. Lenka har ingen hemmelighet: den åpner
+ * E-posten til en som er invitert til en minnebok. Lenka har ingen hemmelighet: den åpner
  * bare appen. Det er engangskoden ved innlogging som viser at adressen er mottakerens.
+ * «Minnebok» er appen; «minneboka» er familiens egen.
  */
 export function inviteMail({ inviterName, familyName, origin }) {
   const who = mailSafeName(inviterName, 'Noen i familien');
   const family = mailSafeName(familyName, 'uten navn');
-  const subject = `${who} har lagt deg til i minneboka «${family}»`;
-  const text = `Hei!
+  const subject = `${who} har invitert deg til minneboka «${family}»`;
+  const text = `Hei,
 
-${who} har lagt deg til i minneboka «${family}» – et sted der familien samler sitater, milepæler og bilder av ungene.
+${who} har invitert deg til minneboka «${family}» – et sted der familien samler sitater, milepæler og bilder av ungene.
 
 Slik kommer du inn:
 
@@ -115,15 +116,15 @@ Slik kommer du inn:
 
 Vet du ikke hva dette gjelder? Da kan du se bort fra denne e-posten. Ingenting skjer før du selv logger inn.
 
-Hilsen Minneboka
+Hilsen Minnebok
 `;
   const button =
     'display:inline-block;padding:12px 22px;border:2px solid #9a9a9a;border-radius:999px;font-weight:600;text-decoration:none';
   const html = page(
     escapeHtml(subject),
-    `<p style="${P}">Hei!</p>
-<p style="${P}"><strong>${escapeHtml(who)}</strong> har lagt deg til i minneboka <strong>«${escapeHtml(family)}»</strong> – et sted der familien samler sitater, milepæler og bilder av ungene.</p>
-<p style="margin:0 0 20px"><a class="box" href="${escapeHtml(origin)}" style="${button}">Åpne Minneboka</a></p>
+    `<p style="${P}">Hei,</p>
+<p style="${P}"><strong>${escapeHtml(who)}</strong> har invitert deg til minneboka <strong>«${escapeHtml(family)}»</strong> – et sted der familien samler sitater, milepæler og bilder av ungene.</p>
+<p style="margin:0 0 20px"><a class="box" href="${escapeHtml(origin)}" style="${button}">Åpne Minnebok</a></p>
 <p style="${P}">Logg inn med e-postadressen denne e-posten kom til. Du får en engangskode på e-post og trenger ikke noe passord.</p>
 <p class="muted" style="${MUTED}">Virker ikke knappen? Åpne ${escapeHtml(origin)} i nettleseren.</p>
 <p class="muted" style="${MUTED}">Vet du ikke hva dette gjelder? Da kan du se bort fra denne e-posten. Ingenting skjer før du selv logger inn.</p>`,

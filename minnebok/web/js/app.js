@@ -24,7 +24,7 @@ import { ChildView } from './views/child.js';
 import { ChildrenView } from './views/children.js';
 import { EntryView } from './views/entry.js';
 import { FamilyView } from './views/family.js';
-import { LoginView } from './views/login.js';
+import { LoginView, safeNext } from './views/login.js';
 import { NotFoundView } from './views/not-found.js';
 import { TimelineView } from './views/timeline.js';
 import { WelcomeView } from './views/welcome.js';
@@ -123,17 +123,32 @@ export const CAPTURE_TYPES = [
  * Hvor skal brukeren egentlig være? Gir adressen det skal omdirigeres til, eller null
  * når ruta kan vises. Ren funksjon, så reglene kan leses (og testes) på ett sted.
  */
-export function redirectFor(route, state) {
+export function redirectFor(route, state, url = '/') {
   const access = route?.access ?? 'member';
   if (access === 'any') return null;
-  if (state.status === 'anon') return access === 'anon' ? null : '/logg-inn';
+  if (state.status === 'anon') {
+    if (access === 'anon') return null;
+    // Husk hvor brukeren var (en lenke rett til en bok, et minne som ble endret da økta
+    // gikk ut): etter innloggingen skal de tilbake dit, ikke til forsiden. Ikke fra «Meg»:
+    // der logger man ut med vilje, og den neste som logger inn, skal starte på forsiden.
+    const remember = access === 'member' && url !== '/' && route?.name !== 'account';
+    return remember ? `/logg-inn?neste=${encodeURIComponent(url)}` : '/logg-inn';
+  }
   if (state.status !== 'ready') return null;
-  // Innlogget: innloggingssiden har ikke noe å by på.
-  if (access === 'anon') return '/';
+  // Innlogget: innloggingssiden har ikke noe å by på. Kom brukeren dit fra en annen side
+  // (?neste=), går vi dit – samme sted som innloggingen selv sender dem. Ellers ville de
+  // to dratt hver sin vei i det økta er på plass, og den siste vant.
+  if (access === 'anon') return safeNext(new URL(url, 'http://minnebok.invalid').searchParams.get('neste')) ?? '/';
   // Uten navn eller uten minnebok er velkomsten eneste fornuftige sted.
   const needsWelcome = state.families.length === 0 || !state.user?.name;
   if (needsWelcome) return route?.name === 'welcome' ? null : '/velkommen';
   return null;
+}
+
+/** Spørringen tilbake som tekst ('?ny=sitat'), for å bygge adressen på nytt. */
+function searchOf(query = {}) {
+  const text = new URLSearchParams(query).toString();
+  return text ? `?${text}` : '';
 }
 
 // ---------- Skallet ----------
@@ -157,8 +172,9 @@ function CaptureDial({ close }) {
     const unlock = lockPage();
     const release = trapFocus(ref.current, { initial: ref.current.querySelector('button') });
     return () => {
-      release();
+      // Lås opp først: fokus kan ikke gis tilbake til en knapp i en sperret (inert) side.
       unlock();
+      release();
     };
   }, []);
 
@@ -314,7 +330,7 @@ function OfflineBanner() {
   return html`
     <div class="offline" role="status">
       <${Icon} name="wifi-off" size=${16} />
-      <span>Uten nett. Det du skriver ned, lagres når forbindelsen er tilbake.</span>
+      <span>Uten nett. Det du skriver ned, lagres på enheten og sendes når nettet er tilbake.</span>
     </div>
   `;
 }
@@ -402,7 +418,7 @@ export function App() {
   const families = useStore((state) => state.families);
   const user = useStore((state) => state.user);
   const access = route.route?.access ?? 'member';
-  const redirect = redirectFor(route.route, { status, families, user });
+  const redirect = redirectFor(route.route, { status, families, user }, route.path + searchOf(route.query));
 
   useEffect(() => {
     if (redirect) navigate(redirect, { replace: true });
@@ -414,8 +430,9 @@ export function App() {
     document.title = route.name === 'timeline' ? 'Minnebok' : `${title} – Minnebok`;
   }, [title, route.name]);
 
-  // Et ark hører til skjermen det ble åpnet fra.
-  useEffect(() => closeAllSheets, [route.path]);
+  // Et ark hører til skjermen det ble åpnet fra – men et ark med noe ulagret i lukkes
+  // ikke i det stille (f.eks. når tjeneren logger oss ut midt i en endring).
+  useEffect(() => () => closeAllSheets({ keepDirty: true }), [route.path]);
 
   let content;
   if (status === 'loading' && access !== 'any') {

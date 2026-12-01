@@ -12,7 +12,7 @@
 
 import { FORMATS, PAGE_PX, formatOf, pageSide, printScale, sheetMm } from '/shared/book/formats.js';
 import { chooseVariant, cropStyle, metaLine, quoteText, resolveSlot } from '/shared/book/model.js';
-import { geoOf, slotRect, slotRectMm, templateOf } from '/shared/book/templates.js';
+import { geoOf, isBarePage, slotRect, slotRectMm, templateOf } from '/shared/book/templates.js';
 import { formatDate } from '/shared/dates.js';
 import { api } from '../api.js';
 import { Component, html, useLayoutEffect, useRef, useState } from '../lib/ui.js';
@@ -94,7 +94,7 @@ function whoAndWhen(entry, ctx) {
 /** «Bilde 2 av 3, Emma 12. mai», «Sitat, Emma 3. mars», «Tittel: Vår», «Tom bildeplass». */
 export function slotLabel(template, i, resolved, ctx) {
   const slot = template.slots[i];
-  if (resolved.state === 'stale') return 'Minnet er slettet';
+  if (resolved.state === 'stale') return resolved.reason === 'unresolved' ? PLACEHOLDER.unresolved : PLACEHOLDER.stale;
   if (slot.kind === 'label') {
     const name = slot.role === 'title' ? 'Tittel' : 'Undertittel';
     return resolved.state === 'ok' ? `${name}: ${resolved.text}` : `${name}, tom`;
@@ -124,6 +124,8 @@ const PLACEHOLDER = {
   title: 'Legg til tittel',
   subtitle: 'Legg til undertittel',
   stale: 'Minnet er slettet',
+  // Minnet mangler, men er ikke bekreftet borte (nettet sviktet, eller det er ikke sjekket ennå).
+  unresolved: 'Fikk ikke hentet minnet',
 };
 
 // ---------- Siden ----------
@@ -283,10 +285,12 @@ export class PageView extends Component {
     const geometry = frameGeometry(format, { mode, width, bleed });
     const editing = mode === 'edit';
     const dpr = typeof devicePixelRatio === 'number' && devicePixelRatio > 0 ? devicePixelRatio : 1;
-    const geo = geoOf(template, format);
+    // Forside eller barneside uten bilde: teksten midt på siden (se isBarePage).
+    const bare = isBarePage(page);
+    const geo = geoOf(template, format, { bare });
 
     // Bilder som slutter på samme høyde, får like høye bildetekster (se equalizeCaptions).
-    const rects = template.slots.map((_, i) => slotRect(template, i, format, side));
+    const rects = template.slots.map((_, i) => slotRect(template, i, format, side, { bare }));
     const bottoms = new Map();
     template.slots.forEach((slot, i) => {
       if (slot.kind !== 'photo' || slot.box === 'page') return;
@@ -319,7 +323,12 @@ export class PageView extends Component {
 
       if (resolved.state !== 'ok') {
         if (!editing || this.props.placeholders === false) return html`<div class="mb-slot mb-void" ...${common} style=${style}></div>`;
-        const text = resolved.state === 'stale' ? PLACEHOLDER.stale : slot.kind === 'label' ? PLACEHOLDER[slot.role] : PLACEHOLDER[slot.kind];
+        const text =
+          resolved.state === 'stale'
+            ? PLACEHOLDER[resolved.reason === 'unresolved' ? 'unresolved' : 'stale']
+            : slot.kind === 'label'
+              ? PLACEHOLDER[slot.role]
+              : PLACEHOLDER[slot.kind];
         return html`
           <div class="mb-slot mb-ph" ...${common} data-role=${slot.role} style=${style}>
             <span class="mb-ph__label">${text}</span>
@@ -456,7 +465,7 @@ export class PageView extends Component {
         style=${geometry.style}
         ...${a11y}
       >
-        <article ref=${this.setPageEl} class="mb-page" data-template=${template.id}>${slots}</article>
+        <article ref=${this.setPageEl} class="mb-page" data-template=${template.id} data-bare=${bare ? 'true' : undefined}>${slots}</article>
       </div>
     `;
   }

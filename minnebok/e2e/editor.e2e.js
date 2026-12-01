@@ -18,8 +18,21 @@ async function createBook(page, familyId, { title, length = 'kort' }) {
       const { apply } = await import('/shared/book/ops.js');
       const entries = (await (await fetch(`/api/families/${fid}/entries?from=${year}-01-01&to=${year}-12-31&limit=2000`)).json()).entries;
       const children = (await (await fetch(`/api/families/${fid}/children`)).json()).children;
-      let doc = newDoc({ title, year, options: { length, dividers: 'season' } });
-      doc = apply(doc, { type: 'setPages', pages: suggest(doc, makeCtx(entries, children)).pages });
+      // Testen trenger en side med flere bilder og en sitatside. Hvilket forslag som gir
+      // det, avhenger også av ID-ene (de avgjør når to valg står likt), og de er tilfeldige:
+      // med ett fast frø manglet den ene av dem omtrent én gang av ti. Prøv noen frø – slik
+      // brukeren kan be om et nytt forslag – og ta det første som har begge.
+      const ctx = makeCtx(entries, children);
+      const photos = (pg) => pg.items.filter((item) => item?.mediaId).length;
+      const fits = (d) =>
+        d.pages.some((pg, i) => i > 0 && i < d.pages.length - 1 && /^p[2-6]/.test(pg.template) && photos(pg) >= 2) &&
+        d.pages.some((pg) => pg.template === 't1' && pg.items[0]);
+      let doc;
+      for (let seed = 1; seed <= 8; seed += 1) {
+        doc = newDoc({ title, year, options: { length, dividers: 'season', seed } });
+        doc = apply(doc, { type: 'setPages', pages: suggest(doc, ctx).pages });
+        if (fits(doc)) break;
+      }
       const id = crypto.randomUUID();
       const res = await fetch(`/api/families/${fid}/books/${id}`, {
         method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ doc, baseVersion: 0 }),
@@ -348,16 +361,56 @@ export default async function ({ check, startE2E }) {
     );
     await e2e.shot(page, 'editor-mobile-conflict');
 
+    // ---------- Et minne som har fått dato i et annet år ----------
+
+    const lastInner = book.doc.pages.length - 1;
+    const movedId = book.doc.pages
+      .findLast((pg, i) => i > 0 && i < lastInner && pg.items.some((item) => item?.entryId))
+      ?.items.find((item) => item?.entryId).entryId;
+    const movedEntry = (await kari.user.get(`/api/families/${family.id}/entries/${movedId}`)).body.entry;
+    const moveRes = await kari.user.put(`/api/families/${family.id}/entries/${movedId}`, {
+      type: movedEntry.type,
+      date: `${YEAR - 1}-12-30`,
+      text: movedEntry.text,
+      note: movedEntry.note,
+      childIds: movedEntry.childIds,
+      mediaIds: movedEntry.media.map((media) => media.id),
+      favorite: movedEntry.favorite,
+    });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.locator('.ed-top').waitFor();
+    await settle(page, 800);
+    check(
+      'et minne som har fått dato i et annet år, regnes ikke som slettet',
+      moveRes.status === 200 && (await page.getByText(/finnes ikke lenger/).count()) === 0,
+    );
+    // Kontrollen før utskrift sier hva som har skjedd, så brukeren kan bestemme selv.
+    const printer = await e2e.newPage({ viewport: { width: 1280, height: 900 }, cookie: kari.user.cookie });
+    await e2e.open(printer.page, `/bok/${bookId}/utskrift`);
+    await printer.page.locator('.bk-print[data-ready="true"]').waitFor({ timeout: 60_000 });
+    check(
+      'kontrollen før utskrift sier at minnet er flyttet – ikke at det er slettet',
+      (await printer.page.getByText(`Minnet er flyttet til ${YEAR - 1}.`).count()) === 1 &&
+        (await printer.page.getByText('Minnet er slettet.').count()) === 0,
+    );
+    await printer.context.close();
+
     // ---------- Slettede minner ----------
 
-    const victim = book.doc.pages.find((pg, i) => i > 0 && pg.template === 't1' && pg.items[0])?.items[0].entryId;
+    const victim = book.doc.pages.find((pg, i) => i > 0 && pg.template === 't1' && pg.items[0] && pg.items[0].entryId !== movedId)?.items[0].entryId;
     await kari.user.del(`/api/families/${family.id}/entries/${victim}`);
+    // Boka peker på et minne som ikke er i året: det slås opp enkeltvis, og tjeneren svarer
+    // 404 for det slettede – ventet, men nettleseren logger det.
+    const goneFrom = e2e.problems.length;
     await page.reload({ waitUntil: 'networkidle' });
     const stale = page.getByText('Ett minne i boka finnes ikke lenger.');
     await stale.waitFor({ timeout: 10_000 });
     await page.getByRole('button', { name: 'Rydd opp' }).click();
     await settle(page);
     check('et slettet minne gir «Rydd opp», og opprydningen fjerner det', (await stale.count()) === 0);
+    for (let i = e2e.problems.length - 1; i >= goneFrom; i -= 1) {
+      if (e2e.problems[i].includes('status of 404')) e2e.problems.splice(i, 1);
+    }
 
     // ---------- Stor skjerm ----------
 

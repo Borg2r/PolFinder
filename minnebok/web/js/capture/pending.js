@@ -3,6 +3,7 @@
 // og kroken `useOutbox()` (det som venter, for den åpne familien).
 
 import { api } from '../api.js';
+import { confirm } from '../components/overlays.js';
 import { entryCache } from '../lib/entries.js';
 import { useEffect, useReducer } from '../lib/ui.js';
 import { store, useStore } from '../store.js';
@@ -92,4 +93,34 @@ export function displayState(item, online) {
   if (item.status === 'failed') return 'failed';
   if (item.status === 'sending') return 'sending';
   return online && item.attempts === 0 && !outbox.isPaused() ? 'sending' : 'pending';
+}
+
+/**
+ * Før utlogging: finnes det minner brukeren har skrevet som ikke er sendt ennå, må hen
+ * vite at de slettes fra enheten. Uten noe som venter, spørres det ikke.
+ * @returns {Promise<boolean>} true: logg ut
+ */
+export async function confirmUnsentBeforeLogout(userId) {
+  const waiting = await outbox.pendingFor(userId).catch(() => []);
+  if (waiting.length === 0) return true;
+  const count = waiting.length === 1 ? 'Ett minne' : `${waiting.length} minner`;
+  return confirm({
+    title: `${count} er ikke sendt ennå`,
+    text:
+      `${waiting.length === 1 ? 'Det' : 'De'} ligger bare på denne enheten. Logger du ut nå, slettes ` +
+      `${waiting.length === 1 ? 'det' : 'de'} herfra og kommer ikke med i minneboka. Vil du heller vente til ` +
+      `${waiting.length === 1 ? 'det er sendt' : 'de er sendt'}, kan du avbryte og se etter i tidslinja.`,
+    confirmLabel: 'Slett og logg ut',
+    cancelLabel: 'Ikke logg ut',
+    danger: true,
+  });
+}
+
+/**
+ * Etter utlogging: det brukeren hadde i køen – tekst og bilder – skal ikke bli liggende
+ * på en enhet som er logget ut. (En utlogging tjeneren tar initiativet til – utløpt økt –
+ * rydder ikke: der skal minnene sendes når samme person logger inn igjen.)
+ */
+export function forgetUnsent(userId) {
+  return outbox.discardFor(userId).catch(() => 0);
 }

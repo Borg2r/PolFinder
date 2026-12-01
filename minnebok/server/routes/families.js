@@ -3,7 +3,12 @@
 //
 // Deling skjer ved å legge til en e-postadresse. Det finnes ingen hemmelig lenke å
 // sende videre: den som logger inn med adressen (og dermed har vist at den er deres),
-// er med. Har adressen allerede en bruker, blir den medlem med en gang.
+// er med. Har adressen allerede en bruker, blir den medlem med en gang – men bare med
+// lukket registrering (SIGNUP_MODE=invite), der alle som kan invitere, er sluppet inn av
+// eierne. Med åpen registrering kan hvem som helst lage en minnebok og invitere. Da
+// venter invitasjonen til brukeren selv sier ja, og svaret er det samme som for en
+// adresse uten bruker. Ellers kunne en fremmed brukt invitasjonen til å finne ut hvem
+// som bruker appen og hva de heter, og lagt dem til i hva som helst.
 
 import { iso } from '../db.js';
 import { conflict, empty, forbidden, json, notFound } from '../http/respond.js';
@@ -22,9 +27,12 @@ const MAX_FAMILIES_PER_USER = 10;
 const MAX_INVITES = 30;
 
 // Invitasjoner går til adresser som ikke har bedt om e-post fra oss. Grensene hindrer
-// at en minnebok brukes til å plage noen: per familie, og per mottaker uansett hvilken
-// familie som sender.
+// at en minnebok brukes til å plage noen: per familie, per avsender (ellers kunne den
+// som sletter en minnebok og lager en ny, begynne på nytt) og per mottaker uansett
+// hvilken familie som sender. I tillegg teller invitasjonene med i nødbremsen
+// MAIL_DAILY_CAP (mail/budget.js).
 const MAIL_PER_FAMILY = { max: 20, windowMs: DAY_MS };
+const MAIL_PER_SENDER = { max: 30, windowMs: DAY_MS };
 const MAIL_PER_RECIPIENT = { max: 3, windowMs: DAY_MS };
 
 // En opplasting som var underveis da familien ble slettet, kan legge igjen en fil etter at
@@ -84,6 +92,30 @@ function sameName(a, b) {
 }
 
 /**
+ * Invitasjonene som venter på at denne adressen sier ja – til GET /api/me. Med lukket
+ * registrering er lista som regel tom: der blir en som har bruker, medlem med en gang.
+ */
+export function invitesFor(db, email) {
+  return db
+    .all(
+      `SELECT i.id, i.role, i.created_at, f.id AS family_id, f.name AS family_name, u.name AS invited_by
+         FROM invites i
+         JOIN families f ON f.id = i.family_id
+         LEFT JOIN users u ON u.id = i.created_by
+        WHERE i.email = ?
+        ORDER BY i.created_at, i.id`,
+      email,
+    )
+    .map((row) => ({
+      id: row.id,
+      family: { id: row.family_id, name: row.family_name },
+      role: row.role,
+      invitedBy: row.invited_by ?? '',
+      createdAt: iso(row.created_at),
+    }));
+}
+
+/**
  * Tilgangen ble kontrollert før innholdet i forespørselen var lest ferdig – og et bilde på
  * dårlig mobilnett kan bruke minutter på å komme fram. I mellomtiden kan brukeren ha mistet
  * rollen, være fjernet fra familien, eller familien kan være slettet. Ruter som leser
@@ -101,7 +133,7 @@ export function confirmRole(db, ctx, needed) {
 }
 
 export default function register(router, services) {
-  const { db, config, clock, log, limiter } = services;
+  const { db, config, clock, log, limiter, mailBudget } = services;
 
   const SELECT_MEMBER = `
     SELECT m.user_id, m.role, m.created_at, u.name, u.email
@@ -155,15 +187,26 @@ export default function register(router, services) {
     const masked = maskEmail(email);
     if (
       limiter.exceeded('invite_mail_family', ctx.family.id, MAIL_PER_FAMILY) ||
+      limiter.exceeded('invite_mail_sender', ctx.user.id, MAIL_PER_SENDER) ||
       limiter.exceeded('invite_mail', email, MAIL_PER_RECIPIENT)
     ) {
       log.warn(`Invitasjon til ${masked} ble ikke sendt: døgnets grense for invitasjoner er nådd.`);
       return false;
     }
+    // Invitasjoner får aldri bruke den delen av kvoten som er holdt av til engangskoder.
+    if (!mailBudget.allows()) {
+      log.error(
+        `Nødbremsen for e-post: det meste av MAIL_DAILY_CAP (${mailBudget.cap}) er brukt det siste døgnet. ` +
+          `Invitasjonen til ${masked} ble ikke sendt.`,
+      );
+      return false;
+    }
     // Forsøket telles før sendingen. En leverandør som feiler kan likevel ha levert, og
     // gjentatte forsøk skal ikke gå utenom grensa.
     limiter.hit('invite_mail_family', ctx.family.id);
+    limiter.hit('invite_mail_sender', ctx.user.id);
     limiter.hit('invite_mail', email);
+    mailBudget.take();
     try {
       const message = inviteMail({ inviterName: ctx.user.name, familyName: ctx.family.name, origin: config.origin });
       await services.mail.send({ to: email, ...message });
@@ -329,13 +372,15 @@ export default function register(router, services) {
     const outcome = db.tx(() => {
       confirmOwner(ctx);
 
-      // Adressen har en bruker: da er eierskapet til adressen allerede vist, og det er
-      // ingenting å vente på.
       const user = db.get('SELECT id FROM users WHERE email = ?', email);
-      if (user) {
-        if (db.get('SELECT 1 AS found FROM memberships WHERE family_id = ? AND user_id = ?', familyId, user.id)) {
-          throw conflict('Denne adressen er allerede med i minneboka.', 'already_member');
-        }
+      // At adressen alt er med her, vet eieren fra før: medlemmene vises med hele adressen.
+      if (user && db.get('SELECT 1 AS found FROM memberships WHERE family_id = ? AND user_id = ?', familyId, user.id)) {
+        throw conflict('Denne adressen er allerede med i minneboka.', 'already_member');
+      }
+      // Adressen har en bruker: da er eierskapet til adressen allerede vist, og med lukket
+      // registrering er det ingenting å vente på. Med åpen registrering blir det en
+      // vanlig invitasjon som venter på et ja (se øverst i fila).
+      if (user && config.signupMode !== 'open') {
         db.run(
           'INSERT INTO memberships (family_id, user_id, role, created_at) VALUES (?, ?, ?, ?)',
           familyId,
@@ -395,6 +440,51 @@ export default function register(router, services) {
       ? db.run('DELETE FROM invites WHERE id = ? AND family_id = ?', iid, ctx.family.id).changes
       : 0;
     if (!removed) throw notFound();
+    return empty();
+  });
+
+  // ---------- Invitasjoner til meg ----------
+  //
+  // En som har bruker og blir invitert med åpen registrering, sier selv ja eller nei
+  // (listen står i GET /api/me). Logger brukeren inn med kode på nytt, blir invitasjonene
+  // til medlemskap som for en ny bruker.
+
+  router.post('/api/me/invites/:iid/accept', { access: 'user' }, (ctx) => {
+    const { iid } = ctx.params;
+    const now = ctx.now();
+    const family = db.tx(() => {
+      const invite = isUuid(iid)
+        ? db.get(
+            `SELECT i.family_id, i.role, f.name
+               FROM invites i JOIN families f ON f.id = i.family_id
+              WHERE i.id = ? AND i.email = ?`,
+            iid,
+            ctx.user.email,
+          )
+        : undefined;
+      if (!invite) throw notFound('Fant ikke invitasjonen. Den kan være trukket tilbake.');
+      // Er brukeren alt med (lagt til på annen måte), gjelder rollen som er.
+      db.run(
+        `INSERT INTO memberships (family_id, user_id, role, created_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (family_id, user_id) DO NOTHING`,
+        invite.family_id,
+        ctx.user.id,
+        invite.role,
+        now,
+      );
+      db.run('DELETE FROM invites WHERE id = ?', iid);
+      const { role } = db.get('SELECT role FROM memberships WHERE family_id = ? AND user_id = ?', invite.family_id, ctx.user.id);
+      return { id: invite.family_id, name: invite.name, role };
+    });
+    return json({ family });
+  });
+
+  router.delete('/api/me/invites/:iid', { access: 'user' }, (ctx) => {
+    const { iid } = ctx.params;
+    const removed = isUuid(iid)
+      ? db.run('DELETE FROM invites WHERE id = ? AND email = ?', iid, ctx.user.email).changes
+      : 0;
+    if (!removed) throw notFound('Fant ikke invitasjonen. Den kan være trukket tilbake.');
     return empty();
   });
 }

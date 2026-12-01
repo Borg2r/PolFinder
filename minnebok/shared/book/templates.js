@@ -21,6 +21,11 @@ const cols = (n, y = 0, h = 1) => times(n, (_, i) => [i / n, y, 1 / n, h]);
 const rows = (n, y0 = 0, x = 0, w = 1) => times(n, (_, i) => [x, y0 + (i * (1 - y0)) / n, w, (1 - y0) / n]);
 const grid = (c, r) => times(c * r, (_, i) => [(i % c) / c, Math.floor(i / c) / r, 1 / c, 1 / r]);
 
+// Forsiden og barnesiden når bildeplassen er tom (se isBarePage): tittelen og undertittelen
+// står midt på siden, som på en skilleside, i stedet for under to tredjedeler tomt papir.
+// Bildeplassen krymper til en liten flate øverst, som bare synes i redigereren.
+const BARE = { sq: [[0.36, 0.06, 0.28, 0.2], [0, 0.36, 1, 0.2], [0, 0.58, 1, 0.08]] };
+
 const CATALOGUE = [
   // --- Spesialsider ---
   { id: 'cover', name: 'Forside', group: 'special', slots: [PB(), L('title'), L('subtitle')],
@@ -28,7 +33,8 @@ const CATALOGUE = [
       sq: [[0, 0, 1, 0.66], [0, 0.7, 1, 0.17], [0, 0.88, 1, 0.08]],
       land: [[0, 0, 0.58, 1], [0.62, 0.28, 0.38, 0.3], [0.62, 0.6, 0.38, 0.12]],
       port: [[0, 0, 1, 0.6], [0, 0.64, 1, 0.15], [0, 0.8, 1, 0.07]],
-    } },
+    },
+    bare: BARE },
   { id: 'back', name: 'Bakside', group: 'special', slots: [P(), L('subtitle')],
     geo: {
       sq: [[0.3, 0.26, 0.4, 0.4], [0, 0.72, 1, 0.08]],
@@ -42,7 +48,8 @@ const CATALOGUE = [
       sq: [[0.24, 0.04, 0.52, 0.62], [0, 0.7, 1, 0.15], [0, 0.86, 1, 0.08]],
       land: [[0, 0, 0.46, 1], [0.52, 0.28, 0.48, 0.26], [0.52, 0.56, 0.48, 0.12]],
       port: [[0.12, 0.03, 0.76, 0.58], [0, 0.65, 1, 0.12], [0, 0.78, 1, 0.06]],
-    } },
+    },
+    bare: BARE },
   { id: 'blank', name: 'Tom side', group: 'special', slots: [], geo: { sq: [] } },
 
   // --- Bildesider ---
@@ -166,9 +173,24 @@ export function slotCounts(template) {
   return counts;
 }
 
-/** Rektanglene (brøker) malen bruker i dette formatet. Uten egen geometri gjelder den kvadratiske. */
-export function geoOf(template, format) {
-  return template.geo[format.cls] ?? template.geo.sq;
+/**
+ * Rektanglene (brøker) malen bruker i dette formatet. Uten egen geometri gjelder den kvadratiske.
+ * bare: siden har ingen bilde (isBarePage), og malen har en egen geometri for det.
+ */
+export function geoOf(template, format, { bare = false } = {}) {
+  const geo = bare && template.bare ? template.bare : template.geo;
+  return geo[format.cls] ?? geo.sq;
+}
+
+/**
+ * Har siden en mal med egen geometri uten bilde (forside, barneside), og er bildeplassen
+ * tom? Da står teksten midt på siden. Bestemmes av dokumentet alene, så redigereren,
+ * miniatyrene og utskriften alltid er enige.
+ */
+export function isBarePage(page) {
+  const template = templateOf(page?.template);
+  if (!template?.bare) return false;
+  return template.slots.some((slot, i) => slot.kind === 'photo' && !page.items?.[i]);
 }
 
 const EPS = 1e-6;
@@ -189,12 +211,13 @@ const asFormat = (format) => (typeof format === 'string' ? formatOf(format) : fo
  * @param {number} i plassindeks
  * @param format format (eller format-ID)
  * @param {'none'|'left'|'right'} side fra pageSide()
+ * @param {{ bare?: boolean }} [options] bare: isBarePage(page) – geometrien uten bilde
  * @returns {{ x: number, y: number, w: number, h: number }}
  */
-export function slotRect(template, i, format, side = 'none') {
+export function slotRect(template, i, format, side = 'none', { bare = false } = {}) {
   const tpl = asTemplate(template);
   const fmt = asFormat(format);
-  const [fx, fy, fw, fh] = geoOf(tpl, fmt)[i];
+  const [fx, fy, fw, fh] = geoOf(tpl, fmt, { bare })[i];
   const em = emMm(fmt);
   let x;
   let y;
@@ -239,9 +262,9 @@ export function slotRect(template, i, format, side = 'none') {
 }
 
 /** Alle plassenes rektangler, i plassrekkefølge. */
-export function slotRects(template, format, side = 'none') {
+export function slotRects(template, format, side = 'none', options = {}) {
   const tpl = asTemplate(template);
-  return tpl.slots.map((_, i) => slotRect(tpl, i, format, side));
+  return tpl.slots.map((_, i) => slotRect(tpl, i, format, side, options));
 }
 
 /** Plassens rektangel i millimeter på papiret (til oppløsningsberegning). */

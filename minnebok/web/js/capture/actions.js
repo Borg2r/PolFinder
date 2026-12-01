@@ -4,7 +4,7 @@
 
 import { api, errorMessage } from '../api.js';
 import { toast } from '../components/overlays.js';
-import { entryBody, entryCache } from '../lib/entries.js';
+import { entryCache } from '../lib/entries.js';
 
 /**
  * Stjerne av eller på. Vises med en gang; sier tjeneren nei, settes den tilbake.
@@ -14,8 +14,10 @@ export async function setFavorite(familyId, entry, favorite) {
   const before = entryCache.get(familyId, entry.id) ?? entry;
   entryCache.upsert(familyId, { ...before, favorite });
   try {
-    // PUT erstatter hele minnet, så alt det andre må med uendret.
-    const result = await api.putEntry(familyId, entry.id, entryBody(before, { favorite }));
+    // Bare stjernen sendes. Kortet kan være hentet for en stund siden, og resten av det
+    // skal ikke skrive over det en annen har endret i mellomtiden. Svaret er minnet slik
+    // det er nå – med de endringene.
+    const result = await api.setFavorite(familyId, entry.id, favorite);
     entryCache.upsert(familyId, result.entry);
     return result.entry;
   } catch (error) {

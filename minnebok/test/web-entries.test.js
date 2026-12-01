@@ -11,6 +11,7 @@ import {
   groupByMonth,
   isFiltered,
   matchesFilter,
+  mergeEdit,
   normalizeFilter,
   PAGE_SIZE,
 } from '../web/js/lib/entries.js';
@@ -87,6 +88,47 @@ test('PUT-kroppen har alt minnet består av, også når bare stjernen endres', (
     favorite: true,
   });
   assert.deepEqual(entryBody({ id: 'x', type: 'quote', date: '2026-01-01' }).mediaIds, []);
+});
+
+test('fletting: det bare én har endret, beholdes – også bilder og barn den andre la til', () => {
+  const base = { type: 'photo', date: '2026-05-17', text: 'Stranda', note: '', childIds: [EMMA], mediaIds: ['m1'], favorite: false };
+  // Ola la til et bilde, Jonas og en stjerne. Kari rettet teksten og tok bort Emma.
+  const theirs = { ...base, childIds: [EMMA, JONAS], mediaIds: ['m1', 'm2'], favorite: true };
+  const mine = { ...base, text: 'Stranda i juni', childIds: [] };
+  assert.deepEqual(mergeEdit(base, mine, theirs), {
+    body: { ...base, text: 'Stranda i juni', childIds: [JONAS], mediaIds: ['m1', 'm2'], favorite: true },
+    conflicts: [],
+  });
+  // Mine nye bilder kommer etter deres, og det jeg tok bort, er borte også hos dem.
+  const added = { ...base, mediaIds: ['m3'] };
+  assert.deepEqual(mergeEdit(base, added, theirs).body.mediaIds, ['m2', 'm3']);
+  // Ingen andre har lagret: det jeg sender, er mitt.
+  assert.deepEqual(mergeEdit(base, mine, base), { body: mine, conflicts: [] });
+  // Har bare de endret noe, er det deres som sendes.
+  assert.deepEqual(mergeEdit(base, { ...base }, theirs).body, theirs);
+});
+
+test('fletting: har begge endret samme felt, sier den fra – og bruker mitt først når jeg sier ja', () => {
+  const base = { type: 'quote', date: '2026-05-17', text: 'Jeg er en dinosaur', note: '', childIds: [], mediaIds: [], favorite: false };
+  const theirs = { ...base, text: 'Jeg er en dinosaurus', note: 'Med brøl' };
+  const mine = { ...base, text: 'Jeg er en T. rex', date: '2026-05-16' };
+  const asked = mergeEdit(base, mine, theirs);
+  assert.deepEqual(asked.conflicts, ['text']);
+  assert.deepEqual(asked.body, { ...base, text: 'Jeg er en dinosaurus', note: 'Med brøl', date: '2026-05-16' });
+  assert.deepEqual(mergeEdit(base, mine, theirs, { preferMine: true }).body, { ...base, text: 'Jeg er en T. rex', note: 'Med brøl', date: '2026-05-16' });
+  // Samme endring hos begge er ingen konflikt.
+  assert.deepEqual(mergeEdit(base, { ...base, text: 'Jeg er en dinosaurus' }, theirs).conflicts, []);
+});
+
+test('fletting: skjemaets egen opprydding av teksten regnes ikke som en endring', () => {
+  // Tjeneren har sitatet med «», skjemaet viser og sender det uten.
+  const base = { type: 'quote', date: '2026-05-17', text: '«Hei»', note: '', childIds: [], mediaIds: [], favorite: false };
+  const opened = { ...base, text: 'Hei' };
+  const theirs = { ...base, text: '«Hei på deg»' };
+  const mine = { ...opened, note: 'Til bestemor' };
+  assert.deepEqual(mergeEdit(base, mine, theirs, { opened }), { body: { ...theirs, note: 'Til bestemor' }, conflicts: [] });
+  // Uendret felt sendes slik det er lagret, ikke slik skjemaet ville skrevet det.
+  assert.equal(mergeEdit(base, mine, base, { opened }).body.text, '«Hei»');
 });
 
 test('månedene samles i den rekkefølgen lista har', () => {
@@ -234,4 +276,31 @@ test('mange ulike filtre: de eldste strømmene viker, de som brukes blir', () =>
   assert.ok(cache.feed(F, {}));
   assert.equal(cache.feed(F, { to: '2010-01-01' }), null);
   assert.ok(cache.feed(F, { to: '2010-01-10' }));
+});
+
+test('et svar som var underveis, visker ikke ut det som ble sendt, endret eller slettet i mellomtiden', () => {
+  const cache = createEntryCache({ now: () => 1 });
+  const a = entry({ date: '2026-06-03' });
+  const b = entry({ date: '2026-06-02' });
+  const c = entry({ date: '2026-06-01' });
+  cache.setFeed(F, {}, { entries: [a, b, c], nextCursor: null });
+
+  // Tidslinja ber om toppen på nytt …
+  const since = cache.mark();
+  // … og mens svaret er underveis, sendes et minne fra utboksen, b får stjerne, og c slettes.
+  const sent = entry({ date: '2026-06-04' });
+  cache.upsert(F, sent);
+  cache.upsert(F, { ...b, favorite: true });
+  cache.remove(F, c.id);
+  // Svaret ble regnet ut før alt dette.
+  cache.refreshFeed(F, {}, { entries: [a, b, c], nextCursor: null }, { since });
+  const feed = cache.feed(F, {});
+  assert.deepEqual(ids(feed.entries), [sent.id, a.id, b.id], 'det sendte står, det slettede er borte');
+  assert.equal(feed.entries.find((item) => item.id === b.id).favorite, true, 'stjernen står');
+  assert.equal(cache.get(F, b.id).favorite, true);
+  assert.equal(cache.get(F, c.id), null);
+
+  // Uten merke (eller med et ferskt) er svaret fasiten, som før.
+  cache.refreshFeed(F, {}, { entries: [a], nextCursor: null }, { since: cache.mark() });
+  assert.deepEqual(ids(cache.feed(F, {}).entries), [a.id]);
 });

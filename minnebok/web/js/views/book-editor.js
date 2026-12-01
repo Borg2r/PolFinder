@@ -10,7 +10,7 @@
 import { errorMessage, api } from '../api.js';
 import { useBook } from '../book/book-data.js';
 import { readOnlySession, useEditor } from '../book/editor/controller.js';
-import { replaceQuestion } from '../book/editor/chrome.js';
+import { replaceQuestion, restoreQuestion } from '../book/editor/chrome.js';
 import { DesktopEditor } from '../book/editor/desktop.js';
 import { PhoneEditor } from '../book/editor/phone.js';
 import { EditorSession } from '../book/editor/session.js';
@@ -34,6 +34,7 @@ function Editor({ book, ctx, familyId, userId, editable, desktop, initialIndex }
             book,
             userId,
             askReplace: async (info) => ((await confirm(replaceQuestion(info))) ? 'mine' : 'theirs'),
+            askRestore: async (info) => ((await confirm(restoreQuestion(info))) ? 'mine' : 'theirs'),
           })
         : readOnlySession(book.doc),
     [],

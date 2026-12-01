@@ -6,6 +6,7 @@ import { iso } from '../db.js';
 import { conflict, empty, HttpError, json, notFound } from '../http/respond.js';
 import { summarize, validateDoc } from '../../shared/book/model.js';
 import * as v from '../../shared/validate.js';
+import { confirmRole } from './families.js';
 
 const BODY_LIMIT = 2 * 1024 * 1024;
 const MAX_BOOKS_PER_FAMILY = 50;
@@ -62,16 +63,23 @@ export default function register(router, { db }) {
     const now = ctx.now();
 
     const created = db.tx(() => {
-      // Boka kan bare handle om familiens egne barn.
+      // Et dokument på opptil 2 MB kan bruke lang tid på å komme fram. Den som er fjernet
+      // fra familien eller gjort til leser i mellomtiden, skal ikke få lagret det.
+      confirmRole(db, ctx, 'editor');
+      const existing = db.get('SELECT family_id, version, doc, updated_by FROM books WHERE id = ?', bid);
+      // En ID som finnes i en annen familie, «finnes ikke» – og kan ikke tas herfra.
+      if (existing && existing.family_id !== fid) throw notFound('Fant ikke boka.');
+
+      // Boka kan bare handle om familiens egne barn. Et barn som sto i boka fra før, men
+      // er slettet siden, får stå: det var familiens, og ingenting i redigereren kan ta
+      // det ut av lista. Ellers ville hver lagring av boka blitt avvist for godt.
+      const before = new Set(existing ? JSON.parse(existing.doc).childIds ?? [] : []);
       for (const childId of doc.childIds) {
+        if (before.has(childId)) continue;
         if (!db.get('SELECT 1 AS found FROM children WHERE id = ? AND family_id = ?', childId, fid)) {
           throw new v.ValidationError('doc.childIds', 'Boka viser til et barn som ikke finnes i minneboka.');
         }
       }
-
-      const existing = db.get('SELECT family_id, version, doc, updated_by FROM books WHERE id = ?', bid);
-      // En ID som finnes i en annen familie, «finnes ikke» – og kan ikke tas herfra.
-      if (existing && existing.family_id !== fid) throw notFound('Fant ikke boka.');
 
       if (!existing) {
         // Boka er borte (slettet av en annen), eller har aldri funnes.

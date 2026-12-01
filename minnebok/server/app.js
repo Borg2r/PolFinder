@@ -16,6 +16,7 @@ import { checkOrigin, clientIp, securityHeaders } from './http/security.js';
 import { serveStatic } from './http/static.js';
 import { createLimiter } from './limiter.js';
 import { createLogger } from './log.js';
+import { createMailBudget } from './mail/budget.js';
 import { createMailProvider } from './mail/index.js';
 import { createMediaStore } from './media-store.js';
 
@@ -41,6 +42,7 @@ export function createApp(config, overrides = {}) {
   /** Det rutene får å jobbe med. */
   const services = { config, db, clock, log, tasks: [] };
   services.limiter = createLimiter(services);
+  services.mailBudget = createMailBudget(services);
   services.sessions = createSessions(services);
   services.media = createMediaStore(services);
   services.mail = overrides.mail ?? createMailProvider(services);

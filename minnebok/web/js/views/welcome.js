@@ -8,6 +8,7 @@
 import { ageAt, formatAge, todayIso } from '/shared/dates.js';
 import { api, errorMessage } from '../api.js';
 import { openCapture } from '../capture/index.js';
+import { confirmUnsentBeforeLogout, forgetUnsent } from '../capture/pending.js';
 import { Avatar } from '../components/avatar.js';
 import { Button } from '../components/button.js';
 import { Banner } from '../components/feedback.js';
@@ -17,11 +18,14 @@ import { html, useEffect, useRef, useState } from '../lib/ui.js';
 import { navigate } from '../router.js';
 import { loadSession, logout, refreshFamily, store, useStore } from '../store.js';
 import { childBody, childDraft, childErrors, ChildFields, validateChildDraft } from './children.js';
+import { InviteOffers } from './invites.js';
 import { AuthFrame } from './login.js';
 
 /** Stegene denne brukeren skal gjennom, bestemt én gang når velkomsten åpnes. */
 function planFor(state) {
   const hasFamily = state.families.length > 0;
+  // Invitert til en annens minnebok: svar på det først (eller lag din egen i stedet).
+  if (!hasFamily && state.myInvites?.length > 0) return ['invites'];
   if (!hasFamily && !state.canCreateFamily) return ['waiting'];
   const steps = [];
   if (!state.user?.name) steps.push('name');
@@ -206,7 +210,7 @@ function ChildStep({ onDone }) {
 
       ${errors.form && html`<${Banner} tone="danger">${errors.form}<//>`}
       <div class="welcome-fields">
-        <${ChildFields} draft=${draft} onChange=${setDraft} errors=${errors} nameRef=${nameRef} />
+        <${ChildFields} draft=${draft} onChange=${setDraft} errors=${errors} setErrors=${setErrors} nameRef=${nameRef} />
       </div>
       <${Button} type="submit" variant="primary" size="lg" block busy=${busy}>Legg til og fortsett<//>
       <${Button} variant="ghost" disabled=${busy} onClick=${() => onDone(null)}>Hopp over nå<//>
@@ -223,12 +227,15 @@ function SignedInAs({ email }) {
   const [error, setError] = useState(null);
 
   const leave = async () => {
+    const userId = store.get().user?.id ?? null;
+    if (!(await confirmUnsentBeforeLogout(userId))) return;
     setLeaving(true);
     setError(null);
     try {
       await logout();
       // Ingenting om familien skal ligge igjen på en enhet som er logget ut.
       clearPrefs();
+      await forgetUnsent(userId);
     } catch (failure) {
       setError(errorMessage(failure));
       setLeaving(false);
@@ -244,6 +251,18 @@ function SignedInAs({ email }) {
   `;
 }
 
+function InvitesStep({ invites, canCreate, onJoined, onSkip }) {
+  if (invites.length === 0) return null;
+  return html`
+    <div class="login-card">
+      <h1 class="login-title">${invites.length > 1 ? 'Du er invitert' : `Du er invitert til ${invites[0].family.name}`}</h1>
+      <p class="login-lead">Si ja for å bli med. Den som inviterte deg, får se at du er med.</p>
+      <${InviteOffers} invites=${invites} onJoined=${() => onJoined(store.get())} class="welcome-invites" />
+      ${canCreate && html`<${Button} variant="ghost" onClick=${onSkip}>Lag din egen minnebok i stedet<//>`}
+    </div>
+  `;
+}
+
 function Waiting({ email, onJoined }) {
   const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState(null);
@@ -254,7 +273,7 @@ function Waiting({ email, onJoined }) {
     const state = await loadSession();
     setChecking(false);
     if (state.status !== 'ready') return;
-    if (state.families.length > 0) onJoined(state);
+    if (state.families.length > 0 || state.myInvites.length > 0) onJoined(state);
     else setNotice('Ikke ennå. Adressen din er ikke lagt til i noen minnebok.');
   };
 
@@ -275,6 +294,8 @@ function Waiting({ email, onJoined }) {
 export function WelcomeView() {
   const user = useStore((state) => state.user);
   const families = useStore((state) => state.families);
+  const myInvites = useStore((state) => state.myInvites);
+  const canCreateFamily = useStore((state) => state.canCreateFamily);
   // Planen legges én gang: underveis endrer tilstanden seg (navnet settes, minneboka
   // opprettes), og stegene skal ikke flytte seg under brukeren av den grunn.
   const [plan, setPlan] = useState(() => planFor(store.get()));
@@ -305,11 +326,25 @@ export function WelcomeView() {
     setStep(fresh[0] ?? null);
   };
 
+  // Takket nei til alle invitasjonene: videre til det som ellers ville vært neste steg.
+  useEffect(() => {
+    if (step === 'invites' && myInvites.length === 0) replan(store.get());
+  }, [step, myInvites.length]);
+
   if (!step) return null;
 
   return html`
     <${AuthFrame} compact class="welcome" footer=${html`<${SignedInAs} email=${user?.email} />`}>
       <${Steps} plan=${plan} step=${step} />
+      ${step === 'invites' &&
+      html`
+        <${InvitesStep}
+          invites=${myInvites}
+          canCreate=${canCreateFamily}
+          onJoined=${replan}
+          onSkip=${() => replan({ ...store.get(), myInvites: [] })}
+        />
+      `}
       ${step === 'waiting' && html`<${Waiting} email=${user?.email} onJoined=${replan} />`}
       ${step === 'name' && html`<${NameStep} familyName=${invitedTo} onDone=${next} />`}
       ${step === 'family' && html`<${FamilyStep} suggestion=${suggestFamilyName(user?.name)} onDone=${next} />`}

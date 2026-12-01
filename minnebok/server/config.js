@@ -3,7 +3,7 @@
 // Variablene er beskrevet i .env.example og README.
 
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export class ConfigError extends Error {}
@@ -32,6 +32,36 @@ function list(env, name) {
     .filter(Boolean);
 }
 
+const DISK_PROBLEMS = {
+  EACCES: 'tjeneren har ikke lov til å skrive der',
+  EPERM: 'tjeneren har ikke lov til å skrive der',
+  EEXIST: 'det finnes en fil med det navnet, ikke en mappe',
+  ENOTDIR: 'en del av stien er en fil, ikke en mappe',
+  EISDIR: 'det ligger en mappe der en fil skulle vært',
+  EROFS: 'disken er skrivebeskyttet',
+  ENOSPC: 'disken er full',
+};
+
+/** Feil fra disken blir til en melding som sier hva som er galt og hva som kan gjøres. */
+function dataDirError(dataDir, error) {
+  const reason = DISK_PROBLEMS[error?.code] ?? String(error?.code ?? error?.message ?? error);
+  return new ConfigError(
+    `DATA_DIR (${dataDir}) kan ikke brukes: ${reason}. Velg en mappe tjeneren kan skrive til ` +
+      '(i Docker er det volumet /data, ellers f.eks. ./data).',
+  );
+}
+
+// Mappa kontrolleres før noe annet skjer. Ellers ville det første forsøket på å lage
+// hemmeligheten eller databasen stoppe tjeneren med en rå feilmelding fra Node.
+function prepareDataDir(dataDir) {
+  try {
+    mkdirSync(dataDir, { recursive: true });
+    accessSync(dataDir, constants.R_OK | constants.W_OK | constants.X_OK);
+  } catch (error) {
+    throw dataDirError(dataDir, error);
+  }
+}
+
 // Hemmeligheten som engangskodene signeres med. Kan gis i SECRET; ellers lages den
 // én gang og legges ved siden av databasen, så den overlever omstarter.
 function loadSecret(env, dataDir, inMemory) {
@@ -41,12 +71,15 @@ function loadSecret(env, dataDir, inMemory) {
   }
   if (inMemory) return randomBytes(32).toString('base64url');
   const path = join(dataDir, 'secret');
-  if (existsSync(path)) return readFileSync(path, 'utf8').trim();
-  mkdirSync(dataDir, { recursive: true });
-  const secret = randomBytes(32).toString('base64url');
-  writeFileSync(path, `${secret}\n`, { mode: 0o600 });
-  chmodSync(path, 0o600);
-  return secret;
+  try {
+    if (existsSync(path)) return readFileSync(path, 'utf8').trim();
+    const secret = randomBytes(32).toString('base64url');
+    writeFileSync(path, `${secret}\n`, { mode: 0o600 });
+    chmodSync(path, 0o600);
+    return secret;
+  } catch (error) {
+    throw dataDirError(dataDir, error);
+  }
 }
 
 /**
@@ -58,6 +91,12 @@ export function loadConfig(env = process.env) {
   const port = integer(env, 'PORT', 8787, { max: 65535 });
   const host = env.HOST || (production ? '0.0.0.0' : '127.0.0.1');
 
+  // Uten PUBLIC_URL ville e-postene lenke til localhost, kjeksen mistet Secure, og eldre
+  // nettlesere som bare sender Origin, ville fått alle endringer avvist. Det skal ikke skje
+  // fordi en linje falt ut av .env.
+  if (production && !env.PUBLIC_URL) {
+    throw new ConfigError('PUBLIC_URL må settes i produksjon, til adressen familien bruker (f.eks. https://minnebok.example.no).');
+  }
   let publicUrl;
   try {
     publicUrl = new URL(env.PUBLIC_URL || `http://localhost:${port}`);
@@ -75,6 +114,7 @@ export function loadConfig(env = process.env) {
 
   const inMemory = env.DATA_DIR === ':memory:';
   const dataDir = inMemory ? ':memory:' : resolve(env.DATA_DIR || 'data');
+  if (!inMemory) prepareDataDir(dataDir);
 
   const mailProvider = choice(env, 'MAIL_PROVIDER', ['console', 'smtp', 'resend'], 'console');
   if (production && mailProvider === 'console') {

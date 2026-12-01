@@ -61,7 +61,17 @@ export function trapFocus(root, { initial = null } = {}) {
   return () => {
     root.removeEventListener('keydown', onKeyDown);
     // Elementet kan være borte (siden byttet mens arket var åpent).
-    if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    if (!(previous instanceof HTMLElement) || !previous.isConnected) return;
+    previous.focus({ preventScroll: true });
+    // Står det fortsatt i en sperret del av siden (et ark under er ikke lukket ennå, eller
+    // låsen slippes etter oss), nekter nettleseren stille. Prøv igjen når den er sluppet –
+    // men bare om fokus ikke har funnet et annet sted å være i mellomtiden.
+    if (document.activeElement !== previous) {
+      requestAnimationFrame(() => {
+        const lost = !document.activeElement || document.activeElement === document.body;
+        if (lost && previous.isConnected) previous.focus({ preventScroll: true });
+      });
+    }
   };
 }
 

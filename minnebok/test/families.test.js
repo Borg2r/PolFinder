@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs';
 import { request } from 'node:http';
 import { dirname } from 'node:path';
 import { canCreateFamily, DELETED_FILES_GRACE_MS } from '../server/routes/families.js';
+import { newDoc } from '../shared/book/model.js';
 import { isUuid, newId } from '../shared/ids.js';
 import { DAY, fakeJpeg, HOUR, MINUTE, startApp, T0 } from './helpers.js';
 
@@ -764,6 +765,65 @@ test('invitasjon: en adresse som allerede har bruker, blir medlem med en gang', 
   assert.equal(detail.body.role, 'editor');
 });
 
+test('invitasjon, åpen registrering: en som har bruker, får samme svar som en ny adresse – og legges ikke til', async (t) => {
+  const { app, kari, per, family, other, base } = await household(t, { SIGNUP_MODE: 'open' });
+  const known = await kari.post(`${base}/invites`, { email: 'PER@example.no', role: 'editor' });
+  const unknown = await kari.post(`${base}/invites`, { email: 'ingen@example.no', role: 'editor' });
+  assert.deepEqual([known.status, unknown.status], [201, 201]);
+  const shape = (body) => ({ ...body, invite: { ...body.invite, id: '', email: '' } });
+  assert.deepEqual(shape(known.body), shape(unknown.body), 'svaret røper ikke om adressen har bruker');
+  assert.equal(JSON.stringify(known.body).includes('Per'), false);
+  assert.equal(JSON.stringify(known.body).includes(per.user.id), false);
+  assert.equal(roleOf(app, family, per), null);
+  refused(await per.get(base), 404, 'not_found');
+  assert.deepEqual(app.sent.map((mail) => mail.to), ['per@example.no', 'ingen@example.no']);
+
+  // Per ser invitasjonen, og bestemmer selv.
+  const me = (await per.get('/api/me')).body;
+  assert.deepEqual(me.families, [{ id: other.id, name: 'Familien Olsen', role: 'owner' }]);
+  assert.deepEqual(me.invites, [
+    { id: known.body.invite.id, family: { id: family.id, name: 'Familien Hansen' }, role: 'editor', invitedBy: 'Kari', createdAt: iso(app.clock.now()) },
+  ]);
+  const accepted = await per.post(`/api/me/invites/${known.body.invite.id}/accept`);
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  assert.deepEqual(accepted.body, { family: { id: family.id, name: 'Familien Hansen', role: 'editor' } });
+  assert.equal(roleOf(app, family, per), 'editor');
+  assert.deepEqual((await per.get('/api/me')).body.invites, []);
+  assert.deepEqual(invitesOf(app, family).map((row) => row.email), ['ingen@example.no']);
+  assert.equal((await per.get(base)).status, 200);
+  // Én gang er nok.
+  refused(await per.post(`/api/me/invites/${known.body.invite.id}/accept`), 404, 'not_found');
+});
+
+test('invitasjon til meg: kan avslås, og bare av den den er til', async (t) => {
+  const { app, kari, ola, per, family, base } = await household(t, { SIGNUP_MODE: 'open' });
+  const { invite } = (await kari.post(`${base}/invites`, { email: per.user.email, role: 'viewer', sendMail: false })).body;
+  // Andre – også eieren som sendte den – kan verken ta imot eller avslå den.
+  for (const client of [kari, ola]) {
+    refused(await client.post(`/api/me/invites/${invite.id}/accept`), 404, 'not_found');
+    refused(await client.del(`/api/me/invites/${invite.id}`), 404, 'not_found');
+  }
+  refused(await per.post('/api/me/invites/tull/accept'), 404, 'not_found');
+  assert.equal((await app.anon.post(`/api/me/invites/${invite.id}/accept`)).status, 401);
+  assert.equal(count(app, 'invites', family), 1);
+
+  assert.equal((await per.del(`/api/me/invites/${invite.id}`)).status, 204);
+  assert.equal(count(app, 'invites', family), 0);
+  assert.equal(roleOf(app, family, per), null);
+  refused(await per.del(`/api/me/invites/${invite.id}`), 404, 'not_found');
+});
+
+test('invitasjon, åpen registrering: den som har bruker og logger inn med kode, blir medlem som en ny', async (t) => {
+  const { app, kari, per, family, base } = await household(t, { SIGNUP_MODE: 'open' });
+  assert.equal((await kari.post(`${base}/invites`, { email: per.user.email, role: 'viewer', sendMail: false })).status, 201);
+  assert.equal((await app.anon.post('/api/auth/request-code', { email: per.user.email })).status, 200);
+  const code = /\b(\d{6})\b/.exec(app.sent.at(-1).text)[1];
+  const login = app.client();
+  assert.equal((await login.post('/api/auth/verify', { email: per.user.email, code })).status, 200);
+  assert.equal(roleOf(app, family, per), 'viewer');
+  assert.deepEqual((await login.get('/api/me')).body.invites, []);
+});
+
 test('invitasjon: en ventende invitasjon ryddes bort når adressen blir medlem direkte', async (t) => {
   const { app, kari, family, base } = await household(t);
   assert.equal((await kari.post(`${base}/invites`, { email: 'ny@example.no', role: 'viewer', sendMail: false })).status, 201);
@@ -912,6 +972,51 @@ test('invitasjon: høyst 20 e-poster per familie i døgnet – invitasjonen lagr
   assert.equal(app.sent.length, 22);
 });
 
+test('invitasjon: høyst 30 e-poster per avsender i døgnet – også om minneboka slettes og lages på nytt', async (t) => {
+  const { app, kari, family } = await household(t, { OWNER_EMAILS: 'kari@example.no' });
+  const warnings = captureLog(app, 'warn');
+  const second = app.seedFamily(kari, 'Familien Hansen 2');
+  const invite = (familyId, i) => kari.post(`/api/families/${familyId}/invites`, { email: `gjest${i}@example.no`, role: 'viewer' });
+  for (let i = 0; i < 20; i += 1) assert.equal((await invite(family.id, i)).body.mailSent, true);
+  for (let i = 20; i < 30; i += 1) assert.equal((await invite(second.id, i)).body.mailSent, true);
+  assert.equal(app.sent.length, 30);
+
+  // En ny minnebok begynner ikke på nytt.
+  assert.equal((await kari.del(`/api/families/${second.id}`, { json: { confirmName: 'Familien Hansen 2' } })).status, 204);
+  const created = await kari.post('/api/families', { name: 'Ny start' });
+  assert.equal(created.status, 201);
+  const over = await invite(created.body.family.id, 30);
+  assert.deepEqual([over.status, over.body.mailSent], [201, false]);
+  assert.equal(app.sent.length, 30);
+  assert.equal(warnings.length, 1);
+
+  // Andre avsendere rammes ikke, og neste døgn er det plass igjen.
+  const ola = app.login('ola@example.no');
+  app.addMember(created.body.family, ola, 'owner');
+  assert.equal((await ola.post(`/api/families/${created.body.family.id}/invites`, { email: 'onkel@example.no', role: 'viewer' })).body.mailSent, true);
+  app.clock.advance(DAY + MINUTE);
+  assert.equal((await invite(created.body.family.id, 31)).body.mailSent, true);
+});
+
+test('invitasjon: teller med i MAIL_DAILY_CAP, og tar aldri den delen som er holdt av til innlogging', async (t) => {
+  // 5 i døgnet: 4 for hvem som helst, 1 bare for engangskoder til dem som har konto.
+  const { app, kari, base } = await household(t, { MAIL_DAILY_CAP: '5' });
+  const errors = captureLog(app, 'error');
+  for (let i = 0; i < 4; i += 1) {
+    assert.equal((await kari.post(`${base}/invites`, { email: `gjest${i}@example.no`, role: 'viewer' })).body.mailSent, true);
+  }
+  const over = await kari.post(`${base}/invites`, { email: 'gjest4@example.no', role: 'viewer' });
+  assert.deepEqual([over.status, over.body.mailSent], [201, false]);
+  assert.equal(app.sent.length, 4);
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0].includes('MAIL_DAILY_CAP') && !errors[0].includes('gjest4@example.no'));
+
+  // Kari kan likevel logge inn på en ny enhet.
+  assert.equal((await app.anon.post('/api/auth/request-code', { email: 'kari@example.no' })).status, 200);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(app.sent.at(-1).to, 'kari@example.no');
+});
+
 test('invitasjon: høyst 3 e-poster til samme adresse i døgnet, uansett hvilken familie som sender', async (t) => {
   const { app, kari, per, family, other, base, otherBase } = await household(t);
   const body = { email: 'tante@example.no', role: 'viewer', sendMail: true };
@@ -1051,10 +1156,13 @@ test('en bidragsyter som mister rollen mens forespørselen er underveis, får ik
   const existing = newId();
   assert.equal((await ola.put(`${base}/entries/${existing}`, { type: 'quote', date: '2026-06-01', text: 'Fra før' })).status, 201);
   const mid = await uploadMedia(ola, base);
+  const book = newId();
+  assert.equal((await ola.put(`${base}/books/${book}`, { doc: newDoc({ title: 'Fra før', year: 2026 }), baseVersion: 0 })).status, 201);
   const before = {
     entries: app.db.all('SELECT * FROM entries ORDER BY id'),
     children: app.db.all('SELECT * FROM children ORDER BY id'),
     media: app.db.all('SELECT * FROM media ORDER BY id'),
+    books: app.db.all('SELECT * FROM books ORDER BY id'),
   };
   const setRole = (role) =>
     app.db.run('UPDATE memberships SET role = ? WHERE family_id = ? AND user_id = ?', role, family.id, ola.user.id);
@@ -1067,6 +1175,8 @@ test('en bidragsyter som mister rollen mens forespørselen er underveis, får ik
     ['PATCH', `${base}/children/${emma.id}`, { name: 'Endret', archived: true }],
     ['PUT', `${base}/media/${newId()}/thumb`, image, 'image/jpeg'],
     ['PUT', `${base}/media/${mid}/thumb`, image, 'image/jpeg'],
+    ['PUT', `${base}/books/${newId()}`, { doc: newDoc({ title: 'Ny bok', year: 2026 }), baseVersion: 0 }],
+    ['PUT', `${base}/books/${book}`, { doc: newDoc({ title: 'Overskrevet', year: 2026 }), baseVersion: 1 }],
   ];
   for (const [method, path, payload, type] of attempts) {
     // Gjort til leser underveis: avslag, som for enhver leser.
@@ -1085,6 +1195,7 @@ test('en bidragsyter som mister rollen mens forespørselen er underveis, får ik
   assert.deepEqual(app.db.all('SELECT * FROM entries ORDER BY id'), before.entries);
   assert.deepEqual(app.db.all('SELECT * FROM children ORDER BY id'), before.children);
   assert.deepEqual(app.db.all('SELECT * FROM media ORDER BY id'), before.media);
+  assert.deepEqual(app.db.all('SELECT * FROM books ORDER BY id'), before.books);
   assert.deepEqual((await kari.get(`${base}/media/${mid}/thumb`)).buffer, fakeJpeg());
 
   // Uten at noe endres underveis, går de samme forespørslene gjennom.
@@ -1095,5 +1206,18 @@ test('en bidragsyter som mister rollen mens forespørselen er underveis, får ik
   assert.equal(count(app, 'entries', family), 2);
   assert.equal(count(app, 'children', family), 2);
   assert.equal(count(app, 'media', family), 2);
+  assert.equal(count(app, 'books', family), 2);
+  assert.equal(app.db.get('SELECT title FROM books WHERE id = ?', book).title, 'Overskrevet');
   assert.deepEqual((await kari.get(`${base}/media/${mid}/thumb`)).buffer, image);
+});
+
+test('en bok som er underveis mens familien slettes, gir 404 – ikke en feil hos oss', async (t) => {
+  const { app, ola, family, base } = await household(t);
+  const errors = captureLog(app, 'error');
+  const res = await sendSlowly(app, ola, 'PUT', `${base}/books/${newId()}`, { doc: newDoc({ year: 2026 }), baseVersion: 0 }, () => {
+    app.db.run('DELETE FROM families WHERE id = ?', family.id);
+  });
+  assert.equal(res.status, 404);
+  assert.deepEqual(errors, []);
+  assert.equal(app.db.get('SELECT COUNT(*) AS n FROM books').n, 0);
 });

@@ -398,7 +398,7 @@ export default async function ({ check, startE2E }) {
     check('stjernen kan tas bort fra skjermen for minnet', true);
 
     await page.getByRole('button', { name: 'Endre' }).click();
-    const edit = page.getByRole('dialog', { name: 'Endre bildet' });
+    const edit = page.getByRole('dialog', { name: 'Endre bildene' });
     await edit.waitFor();
     await edit.getByRole('textbox', { name: 'Bildetekst' }).fill('På hytta i høstferien, med bestemor');
     await edit.getByRole('button', { name: 'Fjern bilde 3' }).click();
@@ -523,6 +523,127 @@ export default async function ({ check, startE2E }) {
     await e2e.open(bestemor.page, `/minne/${hytta.id}`);
     await bestemor.page.locator('.ev-memory').waitFor();
     check('leseren ser minnet uten å kunne endre eller slette', (await bestemor.page.getByRole('button', { name: /Endre|Slett|favoritt/ }).count()) === 0);
+
+    // ---------- Tilbake-knappen og en økt som går ut midt i en endring ----------
+
+    const per = await e2e.newUserPage('per@example.no', 'Per');
+    e2e.addMember(family, per.user, 'editor');
+    const perEntry = (await serverEntries()).find((entry) => entry.type === 'quote');
+    await e2e.open(per.page, '/');
+    await e2e.open(per.page, `/minne/${perEntry.id}`);
+    await per.page.getByRole('button', { name: 'Endre' }).click();
+    const perSheet = per.page.getByRole('dialog', { name: 'Endre sitatet' });
+    await perSheet.waitFor();
+    await perSheet.getByRole('textbox').first().fill('En lang omskriving');
+    await per.page.goBack();
+    const discardEdit = per.page.getByRole('alertdialog', { name: 'Forkaste endringene?' });
+    await discardEdit.waitFor();
+    check('tilbake-knappen med noe skrevet i arket spør først, og blir på minnet', pathOf(per.page) === `/minne/${perEntry.id}`);
+    await discardEdit.getByRole('button', { name: 'Fortsett å endre' }).click();
+    check('teksten står igjen etter «Fortsett å endre»', (await perSheet.getByRole('textbox').first().inputValue()) === 'En lang omskriving');
+
+    // Økta slettes (som ved «Logg ut alle enheter» fra en annen enhet), så trykkes «Lagre».
+    const expiredFrom = e2e.problems.length;
+    e2e.app.db.run('DELETE FROM sessions WHERE user_id = ?', per.user.user.id);
+    await perSheet.getByRole('button', { name: 'Lagre' }).click();
+    await per.page.waitForURL(/\/logg-inn\?neste=/);
+    await perSheet.locator('.cap-error').waitFor();
+    check(
+      'utløpt økt: arket med teksten blir stående og sier hva som skjedde',
+      (await perSheet.getByRole('textbox').first().inputValue()) === 'En lang omskriving' && /logget ut/.test(await perSheet.locator('.cap-error').textContent()),
+    );
+    await perSheet.getByRole('button', { name: 'Lukk' }).first().click();
+    await per.page.getByRole('alertdialog').getByRole('button', { name: 'Forkast' }).click();
+    await perSheet.waitFor({ state: 'detached' });
+    await per.page.getByLabel('E-postadresse').fill('per@example.no');
+    await per.page.getByRole('button', { name: 'Send meg en kode' }).click();
+    await per.page.getByLabel('Engangskode').waitFor();
+    await per.page.getByLabel('Engangskode').fill((await per.page.locator('.login-dev-code').textContent()).trim());
+    await per.page.waitForURL((url) => url.pathname === `/minne/${perEntry.id}`);
+    // Og blir der: appen skal ikke sende videre til forsiden i det økta er på plass.
+    await per.page.getByRole('button', { name: 'Endre' }).waitFor();
+    await per.page.waitForTimeout(500);
+    check('etter ny innlogging er man tilbake på minnet – og blir der', pathOf(per.page) === `/minne/${perEntry.id}`, pathOf(per.page));
+    forgive(/401|Unauthorized/, expiredFrom);
+
+    // ---------- To som endrer det samme minnet ----------
+
+    // Kari endrer notatet og barna mens Per har arket åpent. Pers tekst flettes inn i Karis
+    // versjon i stedet for å skrive over den. (Tjenerens klokke står stille i testen: den
+    // flyttes, så Karis lagring får et nytt «sist endret».)
+    const conflictFrom = e2e.problems.length;
+    const entryUrl = `/api/families/${family.id}/entries/${perEntry.id}`;
+    const fresh = async () => (await user.get(entryUrl)).body.entry;
+    const editOf = (entry, fields) => ({
+      type: entry.type, date: entry.date, text: entry.text, note: entry.note, childIds: entry.childIds,
+      mediaIds: entry.media.map((media) => media.id), favorite: entry.favorite, baseUpdatedAt: entry.updatedAt, ...fields,
+    });
+    await per.page.getByRole('button', { name: 'Endre' }).click();
+    let both = per.page.getByRole('dialog', { name: 'Endre sitatet' });
+    await both.waitFor();
+    await both.getByRole('textbox').first().fill('Pers versjon');
+    e2e.app.clock.advance(1000);
+    await user.put(entryUrl, editOf(await fresh(), { note: 'Karis notat', childIds: [emma.id] }));
+    await both.getByRole('button', { name: 'Lagre' }).click();
+    await both.waitFor({ state: 'detached' });
+    const merged = await fresh();
+    check(
+      'to endrer samtidig: begges endringer står – flettet, ikke overskrevet',
+      merged.text === 'Pers versjon' && merged.note === 'Karis notat' && merged.childIds.join() === emma.id,
+      JSON.stringify([merged.text, merged.note, merged.childIds]),
+    );
+
+    // Begge endrer teksten: arket sier fra og lagrer ingenting før Per trykker «Lagre» igjen.
+    await per.page.getByRole('button', { name: 'Endre' }).click();
+    both = per.page.getByRole('dialog', { name: 'Endre sitatet' });
+    await both.waitFor();
+    await both.getByRole('textbox').first().fill('Pers andre versjon');
+    e2e.app.clock.advance(1000);
+    await user.put(entryUrl, editOf(await fresh(), { text: 'Karis versjon' }));
+    await both.getByRole('button', { name: 'Lagre' }).click();
+    await both.locator('.cap-error').waitFor();
+    check(
+      'begge endret teksten: arket sier fra, og Karis tekst står til Per bestemmer seg',
+      /Noen andre har endret sitatet/.test(await both.locator('.cap-error').textContent()) && (await fresh()).text === 'Karis versjon',
+    );
+    await both.getByRole('button', { name: 'Lagre' }).click();
+    await both.waitFor({ state: 'detached' });
+    const chosen = await fresh();
+    check('«Lagre» igjen bruker Pers tekst, og Karis notat står', chosen.text === 'Pers andre versjon' && chosen.note === 'Karis notat');
+    forgive(/status of 409/, conflictFrom);
+
+    // ---------- Utlogging med minner som ikke er sendt ----------
+
+    const ola = await e2e.newUserPage('ola@example.no', 'Ola');
+    e2e.addMember(family, ola.user, 'editor');
+    await e2e.open(ola.page, '/');
+    const olaFrom = e2e.problems.length;
+    await ola.page.evaluate(async (familyId) => {
+      const { outbox } = await import('/js/capture/pending.js');
+      const { store } = await import('/js/store.js');
+      await outbox.add({ familyId, userId: store.get().user.id, entry: { id: crypto.randomUUID(), type: 'quote', date: '1850-01-01', text: 'Mammas hemmelige kode' } });
+    }, family.id);
+    await ola.page.locator('.tl-failed').waitFor();
+    await e2e.open(ola.page, '/meg');
+    await ola.page.getByRole('button', { name: 'Logg ut', exact: true }).click();
+    const unsent = ola.page.getByRole('alertdialog', { name: 'Ett minne er ikke sendt ennå' });
+    await unsent.waitFor();
+    check('utlogging med et minne som ikke er sendt, spør først', await unsent.getByRole('button', { name: 'Slett og logg ut' }).isVisible());
+    await unsent.getByRole('button', { name: 'Slett og logg ut' }).click();
+    await ola.page.waitForURL(/\/logg-inn/);
+    const leftBehind = await ola.page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const request = indexedDB.open('minnebok-outbox');
+          request.onsuccess = () => {
+            const count = request.result.transaction(['items'], 'readonly').objectStore('items').count();
+            count.onsuccess = () => resolve(count.result);
+          };
+          request.onerror = () => resolve(-1);
+        }),
+    );
+    check('etter utlogging ligger minnet ikke lenger på enheten', leftBehind === 0, String(leftBehind));
+    forgive(/status of 400/, olaFrom);
 
     check('ingen feil i nettleseren', e2e.problems.length === 0, e2e.problems.slice(0, 5).join(' | '));
     void pathOf;

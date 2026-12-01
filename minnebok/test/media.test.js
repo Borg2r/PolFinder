@@ -10,7 +10,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { createMediaStore, VARIANTS } from '../server/media-store.js';
-import { MAX_MEDIA_PER_FAMILY, UNATTACHED_KEEP_MS, VARIANT_LIMITS } from '../server/routes/media.js';
+import { DETACHED_KEEP_MS, MAX_MEDIA_PER_FAMILY, UPLOAD_KEEP_MS, VARIANT_LIMITS } from '../server/routes/media.js';
 import { newId } from '../shared/ids.js';
 import { DAY, fakeJpeg, HOUR, MINUTE, startApp, T0 } from './helpers.js';
 
@@ -597,8 +597,10 @@ test('bilder: en annen familie kan verken se, overskrive eller ta i bruk dem', a
       }
       assert.equal((await head(app, client, `${otherBase}/media/${id}/thumb`)).status, 404);
     }
-    // Hansens bilder kan heller ikke legges i Olsens minner eller på Olsens barn.
-    invalid(await client.put(`${otherBase}/entries/${newId()}`, { type: 'photo', date: '2026-06-01', mediaIds: [mid] }), 'mediaIds');
+    // Hansens bilder kan heller ikke legges i Olsens minner eller på Olsens barn: der ser
+    // de ut som bilder som ikke finnes.
+    const borrowed = refused(await client.put(`${otherBase}/entries/${newId()}`, { type: 'photo', date: '2026-06-01', mediaIds: [mid] }), 409, 'media_missing');
+    assert.deepEqual(borrowed.body.missing, [mid]);
   }
   // Leser hos Hansen: Tante ser bildet der, men kan ikke laste opp over det.
   assert.deepEqual((await tante.get(`${base}/media/${mid}/full`)).buffer, stored.full);
@@ -659,7 +661,7 @@ test('plass: familien har en kvote, og det som erstattes eller ryddes bort, frig
   assert.equal(mediaCount(app, other), 1);
 
   // Når de løse bildene ryddes bort, er det plass igjen.
-  app.clock.advance(UNATTACHED_KEEP_MS + 1);
+  app.clock.advance(UPLOAD_KEEP_MS + 1);
   await runMaintenance(app);
   assert.equal(used(), 0);
   assert.equal((await kari.upload(`${base}/media/${newId()}/medium`, fakeJpeg(1600, 1200, 900_000))).status, 200);
@@ -700,17 +702,17 @@ test('plass: høyst 20 000 bilder i en minnebok, uansett hvor små de er', async
 
 // ---------- Rydding ----------
 
-test('rydding: løse bilder eldre enn et døgn slettes – rader og filer – men aldri profilbilder eller bilder i minner', async (t) => {
-  const { app, kari, per, family, other, base, otherBase } = await household(t);
+test('rydding: bilder som er tatt ut av bruk, slettes et døgn etter – rader og filer – men aldri profilbilder eller bilder i minner', async (t) => {
+  const { app, kari, family, base } = await household(t);
   const emma = app.seedChild(family);
-  const loose = await uploadMedia(kari, base);
-  const partial = await uploadMedia(kari, base, { variants: ['thumb'] });
-  const theirs = await uploadMedia(per, otherBase);
   const avatar = await uploadMedia(kari, base, { variants: ['thumb', 'medium'] });
   const oldAvatar = await uploadMedia(kari, base, { variants: ['thumb', 'medium'] });
   const attached = await uploadMedia(kari, base);
   const trashed = await uploadMedia(kari, base);
   const removed = await uploadMedia(kari, base);
+  const loose = await uploadMedia(kari, base);
+  // Lastet opp lenge før det ble tatt ut av bruk: fristen regnes fra da det skjedde.
+  app.clock.advance(10 * DAY);
   assert.equal((await kari.patch(`${base}/children/${emma.id}`, { avatarMediaId: oldAvatar })).status, 200);
   assert.equal((await kari.patch(`${base}/children/${emma.id}`, { avatarMediaId: avatar })).status, 200);
   const eid = newId();
@@ -719,36 +721,31 @@ test('rydding: løse bilder eldre enn et døgn slettes – rader og filer – me
   const trashedEntry = newId();
   await kari.put(`${base}/entries/${trashedEntry}`, { type: 'photo', date: '2026-06-01', mediaIds: [trashed] });
   await kari.del(`${base}/entries/${trashedEntry}`);
+  const everything = [avatar, oldAvatar, attached, trashed, removed, loose];
 
-  app.clock.advance(23 * HOUR);
-  const fresh = await uploadMedia(kari, base);
-  const everything = [loose, partial, avatar, oldAvatar, attached, trashed, removed, fresh];
-
-  // Nøyaktig ett døgn gammelt: ingenting er borte ennå.
-  app.clock.advance(HOUR);
+  // Nøyaktig ett døgn etter: ingenting er borte ennå.
+  app.clock.advance(DETACHED_KEEP_MS);
   await runMaintenance(app);
   assert.equal(mediaCount(app, family), everything.length);
   assert.ok(everything.every((mid) => hasFiles(app, family, mid)));
-  assert.equal(hasFiles(app, other, theirs), true);
 
   app.clock.advance(1);
   const infos = captureLog(app, 'info');
   await runMaintenance(app);
 
-  // Borte, både fra databasen og disken: det løse, det halvferdige, det som ble byttet ut som
-  // profilbilde, det som ble tatt ut av minnet sitt – og tilsvarende hos den andre familien.
-  for (const mid of [loose, partial, oldAvatar, removed]) {
+  // Borte, både fra databasen og disken: det som ble byttet ut som profilbilde og det som
+  // ble tatt ut av minnet sitt.
+  for (const mid of [oldAvatar, removed]) {
     assert.equal(mediaRow(app, mid), undefined, mid);
     assert.equal(hasFiles(app, family, mid), false, mid);
     refused(await kari.get(`${base}/media/${mid}/thumb`), 404, 'not_found');
   }
-  assert.equal(mediaRow(app, theirs), undefined);
-  assert.equal(hasFiles(app, other, theirs), false);
   assert.equal(infos.length, 1);
-  assert.match(infos[0], /5 bilder/);
+  assert.match(infos[0], /2 bilder/);
 
-  // Står: profilbildet, bildet i minnet, bildet i det slettede minnet (kan angres) og det ferske.
-  for (const mid of [avatar, attached, trashed, fresh]) {
+  // Står: profilbildet, bildet i minnet, bildet i det slettede minnet (kan angres) – og det
+  // løse, som aldri har vært i bruk og har en lengre frist (neste test).
+  for (const mid of [avatar, attached, trashed, loose]) {
     assert.notEqual(mediaRow(app, mid), undefined, mid);
     assert.deepEqual(readdirSync(mediaDir(app, family, mid)).sort(), mid === avatar ? ['medium.jpg', 'thumb.jpg'] : ['full.jpg', 'medium.jpg', 'thumb.jpg']);
   }
@@ -758,57 +755,80 @@ test('rydding: løse bilder eldre enn et døgn slettes – rader og filer – me
   assert.equal((await kari.get(`${base}/media/${attached}/full`)).status, 200);
   assert.equal((await kari.post(`${base}/entries/${trashedEntry}/restore`)).body.entry.media[0].id, trashed);
   assert.equal((await kari.get(`${base}/media/${trashed}/full`)).status, 200);
-  assert.deepEqual(readdirSync(familyDir(app, family)).sort(), [avatar, attached, trashed, fresh].sort());
 
-  // Profilbildet er vernet bare så lenge det er profilbilde. Det ferske får sitt døgn.
+  // Profilbildet er vernet bare så lenge det er profilbilde – og får sitt døgn derfra.
   assert.equal((await kari.patch(`${base}/children/${emma.id}`, { avatarMediaId: null })).status, 200);
+  await runMaintenance(app);
+  assert.notEqual(mediaRow(app, avatar), undefined);
+  app.clock.advance(DETACHED_KEEP_MS + 1);
   await runMaintenance(app);
   assert.equal(mediaRow(app, avatar), undefined);
   assert.equal(hasFiles(app, family, avatar), false);
-  assert.notEqual(mediaRow(app, fresh), undefined);
-  app.clock.advance(23 * HOUR);
-  await runMaintenance(app);
-  assert.equal(mediaRow(app, fresh), undefined);
-  assert.equal(hasFiles(app, family, fresh), false);
-  assert.deepEqual(readdirSync(familyDir(app, family)).sort(), [attached, trashed].sort());
+  assert.deepEqual(readdirSync(familyDir(app, family)).sort(), [attached, trashed, loose].sort());
 
-  // En ID som er ryddet bort, er ledig igjen.
-  assert.equal((await kari.upload(`${base}/media/${loose}/thumb`, fakeJpeg())).status, 200);
-  assert.deepEqual(variantsOf(mediaRow(app, loose)), ['thumb']);
+  // Et bilde som legges i et minne igjen, er i bruk – også etter fristen.
+  const again = await uploadMedia(kari, base);
+  await kari.put(`${base}/entries/${eid}`, { type: 'photo', date: '2026-06-01', mediaIds: [attached, again] });
+  await kari.put(`${base}/entries/${eid}`, { type: 'photo', date: '2026-06-01', mediaIds: [attached] });
+  await kari.put(`${base}/entries/${eid}`, { type: 'photo', date: '2026-06-01', mediaIds: [again, attached] });
+  assert.equal(mediaRow(app, again).detached_at, null);
+  app.clock.advance(2 * DAY);
+  await runMaintenance(app);
+  assert.deepEqual(variantsOf(mediaRow(app, again)), VARIANTS);
 });
 
-test('rydding: døgnet regnes fra siste opplasting, så et bilde som nettopp ble fullført ikke forsvinner', async (t) => {
-  const { app, kari, family, base } = await household(t);
-  // Telefonen rakk bare den minste størrelsen før dekningen forsvant …
-  const resumed = await uploadMedia(kari, base, { variants: ['thumb'] });
+test('rydding: et bilde som aldri er brukt, får stå en måned fra siste opplasting – utboksen kan bli liggende lenge', async (t) => {
+  const { app, kari, per, family, other, base, otherBase } = await household(t);
+  // Telefonen lastet opp bildene, men rakk ikke å sende selve minnet før den ble låst …
+  const waiting = await uploadMedia(kari, base);
+  const partial = await uploadMedia(kari, base, { variants: ['thumb'] });
   const idle = await uploadMedia(kari, base, { variants: ['thumb'] });
-  // … og fortsetter et drøyt døgn senere, rett før ryddingen kjører.
-  app.clock.advance(UNATTACHED_KEEP_MS + 30 * MINUTE);
-  await uploadMedia(kari, base, { variants: ['medium', 'full'], id: resumed });
-  await runMaintenance(app);
+  const theirs = await uploadMedia(per, otherBase);
 
-  assert.equal(mediaRow(app, idle), undefined);
-  assert.deepEqual(variantsOf(mediaRow(app, resumed)), ['thumb', 'medium', 'full']);
-  assert.deepEqual(readdirSync(mediaDir(app, family, resumed)).sort(), ['full.jpg', 'medium.jpg', 'thumb.jpg']);
+  // … og kommer tilbake en uke senere, etter at tjeneren har ryddet mange ganger. Bildene
+  // står der fortsatt, og minnet kan sendes uten å laste opp noe på nytt.
+  app.clock.advance(7 * DAY);
+  await runMaintenance(app);
+  assert.deepEqual(variantsOf(mediaRow(app, waiting)), VARIANTS);
   const eid = newId();
-  assert.equal((await kari.put(`${base}/entries/${eid}`, { type: 'photo', date: '2026-06-01', mediaIds: [resumed] })).status, 201);
+  assert.equal((await kari.put(`${base}/entries/${eid}`, { type: 'photo', date: '2026-06-01', mediaIds: [waiting] })).status, 201);
 
-  // Blir det liggende løst, går det samme vei som andre – et døgn etter siste opplasting.
-  const abandoned = await uploadMedia(kari, base, { variants: ['thumb'] });
-  app.clock.advance(HOUR);
-  await uploadMedia(kari, base, { variants: ['medium'], id: abandoned });
-  app.clock.advance(UNATTACHED_KEEP_MS);
+  // Fortsetter der den slapp rett før fristen: fristen regnes fra siste opplasting.
+  app.clock.advance(UPLOAD_KEEP_MS - 7 * DAY - MINUTE);
+  await uploadMedia(kari, base, { variants: ['medium', 'full'], id: partial });
+  const resumedAt = app.clock.now();
+  app.clock.advance(MINUTE);
   await runMaintenance(app);
-  assert.deepEqual(variantsOf(mediaRow(app, abandoned)), ['thumb', 'medium']);
+  assert.deepEqual(variantsOf(mediaRow(app, idle)), ['thumb']);
+
+  app.clock.advance(1);
+  const infos = captureLog(app, 'info');
+  await runMaintenance(app);
+  // Borte: det som ble forlatt for en måned siden – også hos den andre familien.
+  assert.equal(mediaRow(app, idle), undefined);
+  assert.equal(hasFiles(app, family, idle), false);
+  assert.equal(mediaRow(app, theirs), undefined);
+  assert.equal(hasFiles(app, other, theirs), false);
+  assert.match(infos[0], /2 bilder/);
+  // Står: det som er i et minne, og det som nettopp ble fullført.
+  assert.deepEqual(variantsOf(mediaRow(app, partial)), VARIANTS);
+  assert.deepEqual(readdirSync(mediaDir(app, family, partial)).sort(), ['full.jpg', 'medium.jpg', 'thumb.jpg']);
+  assert.equal(mediaRow(app, waiting).entry_id, eid);
+  assert.equal((await kari.get(`${base}/media/${waiting}/full`)).status, 200);
+
+  // Blir også det liggende, går det samme vei – en måned etter siste opplasting.
+  app.clock.advance(resumedAt + UPLOAD_KEEP_MS - app.clock.now());
+  await runMaintenance(app);
+  assert.notEqual(mediaRow(app, partial), undefined);
   app.clock.advance(1);
   await runMaintenance(app);
-  assert.equal(mediaRow(app, abandoned), undefined);
-  assert.equal(hasFiles(app, family, abandoned), false);
-  // Bildet i minnet berøres ikke av noe av dette, heller ikke om det lastes opp på nytt og
-  // senere tas ut av minnet: da er det et gammelt løst bilde.
-  await uploadMedia(kari, base, { variants: ['thumb'], id: resumed });
-  assert.equal(mediaRow(app, resumed).entry_id, eid);
-  assert.equal((await kari.get(`${base}/media/${resumed}/full`)).status, 200);
+  assert.equal(mediaRow(app, partial), undefined);
+  assert.equal(hasFiles(app, family, partial), false);
+  assert.deepEqual(readdirSync(familyDir(app, family)), [waiting]);
+
+  // En ID som er ryddet bort, er ledig igjen.
+  assert.equal((await kari.upload(`${base}/media/${idle}/thumb`, fakeJpeg())).status, 200);
+  assert.deepEqual(variantsOf(mediaRow(app, idle)), ['thumb']);
 });
 
 test('rydding: et slettet barns profilbilde blir et løst bilde og ryddes bort', async (t) => {
@@ -821,12 +841,15 @@ test('rydding: et slettet barns profilbilde blir et løst bilde og ryddes bort',
   await kari.patch(`${base}/children/${noah.id}`, { avatarMediaId: shared });
   app.clock.advance(2 * DAY);
   await kari.patch(`${base}/children/${emma.id}`, { avatarMediaId: own });
+  app.clock.advance(2 * DAY);
   await runMaintenance(app);
   // Bildet er fortsatt Noahs profilbilde, selv om Emma har byttet.
   assert.equal(hasFiles(app, family, shared), true);
+  assert.equal(mediaRow(app, shared).detached_at, null);
 
   assert.equal((await kari.del(`${base}/children/${emma.id}`)).status, 204);
   assert.equal((await kari.del(`${base}/children/${noah.id}`)).status, 204);
+  app.clock.advance(DETACHED_KEEP_MS + 1);
   await runMaintenance(app);
   for (const mid of [shared, own]) {
     assert.equal(mediaRow(app, mid), undefined);
@@ -838,7 +861,7 @@ test('rydding: lar filene seg ikke slette, er bildet ute av bruk med en gang og 
   const { app, kari, family, base } = await household(t);
   const stuck = await uploadMedia(kari, base);
   const fine = await uploadMedia(kari, base);
-  app.clock.advance(2 * DAY);
+  app.clock.advance(UPLOAD_KEEP_MS + DAY);
   const warnings = captureLog(app, 'warn');
   const { remove } = app.services.media;
   app.services.media.remove = async (fid, mid) => {
@@ -856,7 +879,7 @@ test('rydding: lar filene seg ikke slette, er bildet ute av bruk med en gang og 
   assert.ok(warnings[0].includes(stuck) && warnings[0].includes('disken svarer ikke'));
   // Det kan verken vises eller legges i et minne i mellomtiden.
   refused(await kari.get(`${base}/media/${stuck}/thumb`), 404, 'not_found');
-  invalid(await kari.put(`${base}/entries/${newId()}`, { type: 'photo', date: '2026-06-01', mediaIds: [stuck] }), 'mediaIds');
+  refused(await kari.put(`${base}/entries/${newId()}`, { type: 'photo', date: '2026-06-01', mediaIds: [stuck] }), 409, 'media_missing');
 
   app.services.media.remove = remove;
   await runMaintenance(app);
