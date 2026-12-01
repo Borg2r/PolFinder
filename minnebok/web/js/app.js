@@ -76,7 +76,6 @@ function lazy(load, exportName) {
 const BookNewView = lazy(() => import('./views/book-new.js'), 'BookNewView');
 const BookEditorView = lazy(() => import('./views/book-editor.js'), 'BookEditorView');
 const BookPrintView = lazy(() => import('./views/book-print.js'), 'BookPrintView');
-const StyleguideView = lazy(() => import('./views/styleguide.js'), 'StyleguideView');
 
 // ---------- Rutetabellen ----------
 //
@@ -103,7 +102,6 @@ export const ROUTES = [
   { path: '/bok/:id', name: 'book-editor', view: BookEditorView, title: 'Bok', layout: 'bare' },
   { path: '/bok/:id/utskrift', name: 'book-print', view: BookPrintView, title: 'Utskrift', layout: 'bare' },
   { path: '/meg', name: 'account', view: AccountView, title: 'Meg', back: '/' },
-  { path: '/stil', name: 'styleguide', view: StyleguideView, title: 'Stilguide', layout: 'bare', access: 'any' },
 ];
 
 setRoutes(ROUTES);

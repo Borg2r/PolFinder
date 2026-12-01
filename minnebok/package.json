@@ -8,8 +8,8 @@
     "node": ">=22.13"
   },
   "scripts": {
-    "start": "node --disable-warning=ExperimentalWarning server/main.js",
-    "dev": "MINNEBOK_DEV=1 node --disable-warning=ExperimentalWarning --watch-path=server --watch-path=shared server/main.js",
+    "start": "node --env-file-if-exists=.env --disable-warning=ExperimentalWarning server/main.js",
+    "dev": "MINNEBOK_DEV=1 node --env-file-if-exists=.env --disable-warning=ExperimentalWarning --watch-path=server --watch-path=shared server/main.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
     "test:e2e": "node --disable-warning=ExperimentalWarning e2e/run.js"
   }

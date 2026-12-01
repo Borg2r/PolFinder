@@ -103,3 +103,8 @@ Misvisningstabellen fornyes med `scripts/build-declination.mjs` (se toppen av fi
 WMM2025 gjelder ut 2029.
 
 Skrifttypen Overpass er lisensiert under SIL Open Font License (`docs/fonts/OFL.txt`).
+
+## Minnebok
+
+Mappa `minnebok/` inneholder en egen, uavhengig app: en minnebok for familien med sitater,
+milepæler og bilder av ungene, som blir til en fotobok. Se [`minnebok/README.md`](minnebok/README.md).

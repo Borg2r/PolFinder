@@ -1,0 +1,32 @@
+name: Minnebok
+
+# Kjører testene for Minnebok (mappa minnebok/) når noe der endres.
+# PolFinder har sin egen arbeidsflyt i publish.yml.
+
+on:
+  push:
+    paths:
+      - 'minnebok/**'
+      - '.github/workflows/minnebok.yml'
+  pull_request:
+    paths:
+      - 'minnebok/**'
+      - '.github/workflows/minnebok.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tester
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: minnebok
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Enhets- og API-tester
+        run: npm test

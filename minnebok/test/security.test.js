@@ -93,7 +93,11 @@ test('oppsett: fornuftige standardverdier for utvikling', () => {
   assert.equal(dev.mail.smtp.port, 587);
   assert.equal(dev.trustProxy, 0);
   assert.ok(dev.secret.length >= 32);
-  assert.equal(loadConfig({ ...base, MINNEBOK_DEV: '1' }).dev, true);
+  const devMode = loadConfig({ ...base, MINNEBOK_DEV: '1' });
+  assert.equal(devMode.dev, true);
+  assert.equal(devMode.signupMode, 'open', 'npm run dev skal virke uten oppsett');
+  assert.equal(devMode.host, '127.0.0.1');
+  assert.equal(loadConfig({ ...base, MINNEBOK_DEV: '1', SIGNUP_MODE: 'invite' }).signupMode, 'invite');
 });
 
 test('oppsett: produksjon nekter å starte usikkert', () => {

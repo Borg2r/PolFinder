@@ -233,7 +233,8 @@ test('nødbremsen: aldri flere e-poster i døgnet enn MAIL_DAILY_CAP, men svaret
 });
 
 test('utviklingsmodus viser koden i svaret – ellers aldri', async (t) => {
-  const dev = await start(t, { MINNEBOK_DEV: '1' });
+  // Lukket modus også i utvikling her, så vi ser at en ukjent adresse ikke får noen kode.
+  const dev = await start(t, { MINNEBOK_DEV: '1', SIGNUP_MODE: 'invite' });
   const res = await dev.anon.post('/api/auth/request-code', { email: KARI });
   await settle();
   assert.equal(res.body.devCode, codeIn(dev.sent[0]));

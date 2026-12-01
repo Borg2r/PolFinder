@@ -103,8 +103,12 @@ export function loadConfig(env = process.env) {
     trustProxy: integer(env, 'TRUST_PROXY', 0, { max: 5 }),
     logLevel: choice(env, 'LOG_LEVEL', ['silent', 'error', 'warn', 'info'], 'info'),
 
-    /** invite: bare eiere (OWNER_EMAILS), eksisterende brukere og inviterte adresser får kode. open: alle. */
-    signupMode: choice(env, 'SIGNUP_MODE', ['invite', 'open'], 'invite'),
+    /**
+     * invite: bare eiere (OWNER_EMAILS), eksisterende brukere og inviterte adresser får kode. open: alle.
+     * I utviklingsmodus er standarden open, så «npm run dev» virker uten oppsett. Tjeneren
+     * lytter da bare på denne maskinen.
+     */
+    signupMode: choice(env, 'SIGNUP_MODE', ['invite', 'open'], dev ? 'open' : 'invite'),
     /** Rå verdier – normaliseres av innloggingsmodulen. */
     ownerEmails: list(env, 'OWNER_EMAILS'),
 

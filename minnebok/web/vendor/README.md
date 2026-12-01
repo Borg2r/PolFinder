@@ -9,6 +9,10 @@ inn uendret, så nettleseren kan laste den direkte.
 
 Fornye: `npm pack htm`, pakk ut, og kopier `package/preact/standalone.module.js` hit.
 
+Ikonene i `web/js/icons.js` er tegnet av [Lucide](https://lucide.dev) 1.84. Bare stiene til
+ikonene appen bruker er kopiert inn. Lisensen (ISC, og MIT for ikonene som stammer fra
+Feather) står uendret i `lucide-LICENSE.txt`.
+
 ## Preact (MIT)
 
 Copyright (c) 2015-present Jason Miller
