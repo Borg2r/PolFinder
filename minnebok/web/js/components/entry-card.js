@@ -210,7 +210,7 @@ export function MonthHeader({ label, count, class: className }) {
     <h2 class=${cx('month-header', className)}>
       <span class="month-label t-caps">${label}</span>
       <span class="month-rule" aria-hidden="true"></span>
-      ${count != null && html`<span class="month-count t-num" aria-label=${`${count} minner`}>${count}</span>`}
+      ${count != null && html`<span class="month-count t-num" aria-label=${count === 1 ? '1 minne' : `${count} minner`}>${count}</span>`}
     </h2>
   `;
 }
