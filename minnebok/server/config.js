@@ -3,7 +3,7 @@
 // Variablene er beskrevet i .env.example og README.
 
 import { randomBytes } from 'node:crypto';
-import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 export class ConfigError extends Error {}
@@ -64,6 +64,11 @@ function prepareDataDir(dataDir) {
 
 // Hemmeligheten som engangskodene signeres med. Kan gis i SECRET; ellers lages den
 // én gang og legges ved siden av databasen, så den overlever omstarter.
+//
+// Fila skrives først under et annet navn og flyttes på plass når den er hel: en full
+// disk midt i skrivingen skal ikke etterlate en tom «secret» som brukes ved neste
+// oppstart. En tom eller avkortet fil godtas heller ikke – da ville kodene vært signert
+// med en nøkkel hvem som helst kan gjette.
 function loadSecret(env, dataDir, inMemory) {
   if (env.SECRET) {
     if (env.SECRET.length < 32) throw new ConfigError('SECRET må være minst 32 tegn.');
@@ -71,13 +76,26 @@ function loadSecret(env, dataDir, inMemory) {
   }
   if (inMemory) return randomBytes(32).toString('base64url');
   const path = join(dataDir, 'secret');
+  const partial = `${path}.ny`;
   try {
-    if (existsSync(path)) return readFileSync(path, 'utf8').trim();
+    if (existsSync(path)) {
+      const stored = readFileSync(path, 'utf8').trim();
+      if (stored.length < 32) {
+        throw new ConfigError(
+          `Hemmeligheten i ${path} er tom eller for kort. Slett fila, så lages en ny ved neste oppstart ` +
+            '(engangskoder som allerede er sendt, slutter da å virke).',
+        );
+      }
+      return stored;
+    }
     const secret = randomBytes(32).toString('base64url');
-    writeFileSync(path, `${secret}\n`, { mode: 0o600 });
-    chmodSync(path, 0o600);
+    writeFileSync(partial, `${secret}\n`, { mode: 0o600 });
+    chmodSync(partial, 0o600);
+    renameSync(partial, path);
     return secret;
   } catch (error) {
+    if (error instanceof ConfigError) throw error;
+    rmSync(partial, { force: true });
     throw dataDirError(dataDir, error);
   }
 }

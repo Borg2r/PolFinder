@@ -9,7 +9,7 @@ import { IconButton } from '../components/button.js';
 import { confirm, OverlayContext } from '../components/overlays.js';
 import { Sheet } from '../components/sheet.js';
 import { cx } from '../lib/cx.js';
-import { html, useContext, useEffect, useReducer, useRef } from '../lib/ui.js';
+import { html, useContext, useEffect, useRef } from '../lib/ui.js';
 import { holdBack } from '../router.js';
 
 /**
@@ -30,15 +30,16 @@ export function GuardedSheet({ title, kicker, dirty, busy = false, onClose, disc
   // så et sidebytte (utlogget av tjeneren, f.eks.) ikke lukker det med teksten i.
   const overlay = useContext(OverlayContext);
   if (overlay) overlay.dirty = dirty;
-  // Nytt steg i historikken når det forrige er brukt opp av tilbake-knappen.
-  const [holdKey, rehold] = useReducer((n) => n + 1, 0);
+  // Arkets steg i historikken (se holdBack). Når tilbake-knappen har brukt det opp, legges
+  // et nytt på plass med en gang – i samme hendelse, ikke etter neste tegning. Ellers ville
+  // et raskt trykk nummer to gått forbi arket og byttet skjerm under det.
+  const release = useRef(null);
+  const rehold = () => {
+    release.current = holdBack(() => backRef.current());
+  };
 
-  /** @param {{ fromBack?: boolean }} [options] spørsmålet kom fra tilbake-knappen */
-  const ask = async ({ fromBack = false } = {}) => {
-    if (asking.current) {
-      if (fromBack) rehold();
-      return;
-    }
+  const ask = async () => {
+    if (asking.current) return;
     asking.current = true;
     const ok = await confirm({
       title: 'Forkaste det du har skrevet?',
@@ -50,20 +51,26 @@ export function GuardedSheet({ title, kicker, dirty, busy = false, onClose, disc
     });
     asking.current = false;
     if (ok) onClose('discard');
-    else if (fromBack) rehold();
   };
   const askRef = useRef(ask);
   askRef.current = ask;
 
   // Tilbake-knappen (Android, nettleseren) lukker arket som krysset gjør – og spør først
-  // når noe er skrevet – i stedet for å bytte skjerm og kaste teksten.
+  // når noe er skrevet – i stedet for å bytte skjerm og kaste teksten. Steget i historikken
+  // legges tilbake før spørsmålet stilles: et nytt trykk på tilbake mens det står åpent,
+  // skal treffe arket igjen, ikke bytte skjerm under det.
   const backRef = useRef(null);
   backRef.current = () => {
     if (busy) rehold();
-    else if (dirty) askRef.current({ fromBack: true });
-    else onClose('discard');
+    else if (dirty) {
+      rehold();
+      askRef.current();
+    } else onClose('discard');
   };
-  useEffect(() => holdBack(() => backRef.current()), [holdKey]);
+  useEffect(() => {
+    rehold();
+    return () => release.current?.();
+  }, []);
 
   // Lukkes fanen, eller lastes siden på nytt, mens noe er skrevet: la nettleseren spørre.
   useEffect(() => {

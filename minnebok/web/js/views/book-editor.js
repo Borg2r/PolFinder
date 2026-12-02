@@ -8,7 +8,7 @@
 // Skjermen vises uten appens meny (layout 'bare'), så den har sin egen vei tilbake.
 
 import { errorMessage, api } from '../api.js';
-import { useBook } from '../book/book-data.js';
+import { ensureEntries, referencedEntryIds, useBook } from '../book/book-data.js';
 import { readOnlySession, useEditor } from '../book/editor/controller.js';
 import { replaceQuestion, restoreQuestion } from '../book/editor/chrome.js';
 import { DesktopEditor } from '../book/editor/desktop.js';
@@ -16,7 +16,7 @@ import { PhoneEditor } from '../book/editor/phone.js';
 import { EditorSession } from '../book/editor/session.js';
 import { Button } from '../components/button.js';
 import { EmptyState, Spinner } from '../components/feedback.js';
-import { confirm, toast } from '../components/overlays.js';
+import { ask, confirm, toast } from '../components/overlays.js';
 import { useMediaQuery } from '../lib/hooks.js';
 import { html, useEffect, useMemo } from '../lib/ui.js';
 import { canEdit, useStore } from '../store.js';
@@ -34,7 +34,12 @@ function Editor({ book, ctx, familyId, userId, editable, desktop, initialIndex }
             book,
             userId,
             askReplace: async (info) => ((await confirm(replaceQuestion(info))) ? 'mine' : 'theirs'),
-            askRestore: async (info) => ((await confirm(restoreQuestion(info))) ? 'mine' : 'theirs'),
+            // Bare «Behold boka slik den er» glemmer kopien. Går brukeren fra spørsmålet,
+            // kommer det igjen neste gang boka åpnes.
+            askRestore: async (info) => {
+              const answer = await ask(restoreQuestion(info));
+              return answer === true ? 'mine' : answer === false ? 'theirs' : 'later';
+            },
           })
         : readOnlySession(book.doc),
     [],
@@ -45,6 +50,16 @@ function Editor({ book, ctx, familyId, userId, editable, desktop, initialIndex }
   }, []);
 
   const ed = useEditor({ session, ctx, readOnly: !editable, initialIndex, desktop, familyId, bookId: book.id });
+
+  // useBook slår opp minnene boka pekte på da den ble åpnet. Et minne som er lagt inn under
+  // redigeringen, kan også bli slettet eller få en dato i et annet år mens editoren er åpen –
+  // da må det slås opp herfra, ellers står plassen som «fikk ikke hentet minnet» resten av
+  // økta. Bare det som ikke er i året (og ikke er avklart), hentes.
+  const refKey = referencedEntryIds(ed.doc).join(',');
+  useEffect(() => {
+    ensureEntries(familyId, book.doc.year, refKey ? refKey.split(',') : []).catch(() => {});
+  }, [refKey, ctx]);
+
   return desktop ? html`<${DesktopEditor} ed=${ed} />` : html`<${PhoneEditor} ed=${ed} />`;
 }
 

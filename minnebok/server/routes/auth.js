@@ -1,8 +1,9 @@
 // Innlogging med engangskode på e-post, og brukerens egen konto.
 //
-// Det finnes ingen passord. Den som kan lese e-posten til en adresse, er den adressen –
-// og en invitasjon til en adresse blir derfor til et medlemskap i det øyeblikket noen
-// logger inn med den.
+// Det finnes ingen passord. Den som kan lese e-posten til en adresse, er den adressen.
+// Med lukket registrering blir en invitasjon til adressen derfor til et medlemskap i det
+// øyeblikket noen logger inn med den. Med åpen registrering kan hvem som helst invitere,
+// og da venter invitasjonen til brukeren selv sier ja (se routes/families.js).
 //
 // Appen er privat: med SIGNUP_MODE=invite sendes koder bare til adresser som er eiere
 // (OWNER_EMAILS), allerede brukere, eller invitert. Utad ser alt likt ut uansett – samme
@@ -42,12 +43,31 @@ const REQUESTS_PER_IP = [
 // tåler fem feil, og at det sendes høyst ti koder til en adresse i døgnet. Grensene her
 // stopper den som prøver mange adresser, eller samme adresse om og om igjen, fra samme
 // sted. Feil telles aldri på adressen alene: da kunne hvem som helst sperre en annens
-// innlogging ved å skrive inn ti feil koder, og riktig kode ville blitt avvist.
+// innlogging i en time ved å skrive inn ti feil koder.
+//
+// Kjent svakhet: de fem feilene en kode tåler, telles uansett hvem som gjetter
+// (auth/otp.js). Den som kjenner adressen, kan derfor gjøre en kode som nettopp er sendt,
+// ubrukelig, og eieren må be om en ny. Å telle feil per sted ville gitt den som har mange
+// IP-adresser flere forsøk på å gjette koden. Den egentlige løsningen er å knytte koden
+// til enheten som ba om den – det er ikke gjort ennå.
 const TOO_MANY_WRONG = 'For mange feil koder. Vent en stund før du prøver igjen.';
 const FAILURES_PER_ADDRESS_HERE = [{ max: 10, windowMs: HOUR_MS, message: TOO_MANY_WRONG }];
 const FAILURES_PER_IP = [{ max: 30, windowMs: HOUR_MS, message: TOO_MANY_WRONG }];
 
 const MAIL_UNAVAILABLE = 'Vi kan ikke sende e-post akkurat nå. Prøv igjen senere.';
+
+// Den delen av e-postkvoten som er holdt av til dem som har konto (mail/budget.js). Med
+// åpen registrering kan hvem som helst lage kontoer – én e-post hver – og så be om koder
+// til dem fra den avsatte delen. Derfor, med åpen registrering:
+//   - bare kontoer som er minst en uke gamle, får bruke den (og eierne i OWNER_EMAILS)
+//   - nye kontoer kan bare lages i et visst tempo fra hvert sted
+// og uansett oppsett får hver adresse bare to koder i døgnet fra den avsatte delen. Å tømme
+// den krever da mange kontoer, laget dager i forveien fra mange steder.
+const RESERVE_ACCOUNT_AGE_MS = 7 * DAY_MS;
+const RESERVE_PER_ADDRESS = { max: 2, windowMs: DAY_MS };
+const SIGNUPS_PER_IP = [
+  { max: 10, windowMs: DAY_MS, message: 'Det er laget for mange nye kontoer herfra i dag. Prøv igjen i morgen.' },
+];
 
 const NAME_RULE = { min: 1, max: 60, label: 'Navnet' };
 // Norsk rekkefølge (æ, ø, å sist), og «Familie 2» foran «Familie 10».
@@ -76,20 +96,25 @@ export default function register(router, services) {
 
   /**
    * eligible: skal adressen få en kode? Med åpen registrering: alle.
-   * known: har adressen en konto, eller er den eier? Da kan koden også bruke den delen av
-   * e-postkvoten som er holdt av (mail/budget.js).
+   * reserve: kan koden også bruke den delen av e-postkvoten som er holdt av (se øverst)?
+   * Eierne, og de som har konto – med åpen registrering bare kontoer som er en uke gamle.
    */
-  function classify(email) {
+  function classify(email, now) {
     // Spørringen kjøres alltid, så svartiden er den samme for alle slags adresser.
     const row = db.get(
-      'SELECT EXISTS (SELECT 1 FROM users WHERE email = ?) AS user, EXISTS (SELECT 1 FROM invites WHERE email = ?) AS invited',
+      'SELECT (SELECT created_at FROM users WHERE email = ?) AS created, EXISTS (SELECT 1 FROM invites WHERE email = ?) AS invited',
       email,
       email,
     );
-    const known = row.user === 1 || owners.has(email);
-    return { eligible: config.signupMode === 'open' || known || row.invited === 1, known };
+    const hasUser = row.created !== null;
+    const known = hasUser || owners.has(email);
+    const established = hasUser && (config.signupMode !== 'open' || row.created <= now - RESERVE_ACCOUNT_AGE_MS);
+    return {
+      eligible: config.signupMode === 'open' || known || row.invited === 1,
+      reserve: owners.has(email) || established,
+    };
   }
-  const isEligible = (email) => classify(email).eligible;
+  const isEligible = (email, now) => classify(email, now).eligible;
 
   /** Kaster 429 hvis en av grensene er nådd. Registrerer ingenting. */
   function assertWithin(kind, subject, limits) {
@@ -125,7 +150,7 @@ export default function register(router, services) {
     limiter.hit('code_request_ip', ctx.ip);
     limiter.hit('code_request', email);
 
-    const { eligible, known } = classify(email);
+    const { eligible, reserve } = classify(email, ctx.now());
     // Nødbremsen: skulle alt annet svikte, sender vi likevel aldri mer enn MAIL_DAILY_CAP
     // e-poster i døgnet. Er kvoten brukt opp, sier vi fra i stedet for å la noen vente på
     // en kode som aldri kommer – og svarer likt for alle adresser, også dem som uansett
@@ -142,19 +167,24 @@ export default function register(router, services) {
 
     let code = null;
     if (eligible) {
-      if (!mailBudget.allows({ known })) {
+      let room = mailBudget.room({ reserve });
+      if (room === 'reserve' && limiter.exceeded('mail_reserve', email, RESERVE_PER_ADDRESS)) room = false;
+      if (!room) {
         // Resten av døgnets kvote er holdt av til dem som allerede har konto.
         log.error(
           `Nødbremsen for e-post: det meste av MAIL_DAILY_CAP (${mailBudget.cap}) er brukt det siste døgnet. ` +
             `Resten er holdt av til dem som allerede har konto, så engangskoden til ${maskEmail(email)} ble ikke sendt.`,
         );
         // Med åpen registrering får den som venter vite det, som når sendingen feiler. Så
-        // lenge det varer, viser svaret at adressen ikke har konto – en liten pris, og det
-        // skjer bare når noen har brukt opp det meste av kvoten. Med lukket registrering
-        // er svaret det samme som for alle andre adresser.
+        // lenge det varer, viser svaret om adressen har en konto som får bruke den avsatte
+        // delen. Det er en kjent svakhet: den som først bruker opp det meste av kvoten, kan
+        // deretter se hvilke adresser som har en eldre konto. Alternativet – å svare som
+        // om koden er sendt – lar nye brukere vente på en kode som aldri kommer. Med
+        // lukket registrering er svaret det samme som for alle andre adresser.
         if (config.signupMode === 'open') throw new HttpError(503, 'mail_unavailable', MAIL_UNAVAILABLE);
       } else {
         mailBudget.take();
+        if (room === 'reserve') limiter.hit('mail_reserve', email);
         code = otp.issue(email);
         const sending = sendCode(email, code);
         if (config.signupMode === 'open') {
@@ -194,25 +224,41 @@ export default function register(router, services) {
       if (!otp.verify(email, body.code)) return null;
       // Tilgangen vurderes når det logges inn, ikke da koden ble sendt: en invitasjon som
       // er trukket tilbake i mellomtiden, gir ingen konto.
-      if (!isEligible(email)) return null;
+      if (!isEligible(email, now)) return null;
 
       let user = db.get('SELECT id, email, name FROM users WHERE email = ?', email);
       const isNew = !user;
       if (isNew) {
+        if (config.signupMode === 'open') {
+          // Nye kontoer bare i et visst tempo fra hvert sted (se øverst). Sjekkes først når
+          // koden har vist at adressen er deres, så svaret ikke røper hvem som har konto.
+          // Avslaget ruller tilbake transaksjonen: koden virker fortsatt.
+          assertWithin('signup_ip', ctx.ip, SIGNUPS_PER_IP);
+          limiter.hit('signup_ip', ctx.ip);
+        }
         user = { id: newId(), email, name: '' };
         db.run('INSERT INTO users (id, email, name, created_at) VALUES (?, ?, ?, ?)', user.id, email, user.name, now);
       }
-      // Koden har vist at adressen er brukerens. Alle invitasjoner til adressen blir til
-      // medlemskap – unntatt der brukeren allerede er med, og da gjelder rollen som er.
-      db.run(
-        `INSERT INTO memberships (family_id, user_id, role, created_at)
-         SELECT family_id, ?, role, ? FROM invites WHERE email = ?
-         ON CONFLICT (family_id, user_id) DO NOTHING`,
-        user.id,
-        now,
-        email,
-      );
-      db.run('DELETE FROM invites WHERE email = ?', email);
+      // Koden har vist at adressen er brukerens. Med lukket registrering kommer alle
+      // invitasjoner fra noen eierne har sluppet inn, og de blir til medlemskap – unntatt
+      // der brukeren allerede er med, og da gjelder rollen som er.
+      //
+      // Med åpen registrering kan en fremmed ha invitert adressen, også uten å sende
+      // e-post. Da ville en vanlig innlogging (ny telefon, etter «Logg ut») lagt brukeren
+      // til i den fremmedes minnebok, vist navnet og adressen til den som inviterte – og
+      // kanskje åpnet den minneboka først. Invitasjonene venter derfor i GET /api/me til
+      // brukeren selv sier ja eller nei, enten brukeren er ny eller ikke.
+      if (config.signupMode !== 'open') {
+        db.run(
+          `INSERT INTO memberships (family_id, user_id, role, created_at)
+           SELECT family_id, ?, role, ? FROM invites WHERE email = ?
+           ON CONFLICT (family_id, user_id) DO NOTHING`,
+          user.id,
+          now,
+          email,
+        );
+        db.run('DELETE FROM invites WHERE email = ?', email);
+      }
       db.run('UPDATE users SET last_login_at = ? WHERE id = ?', now, user.id);
       return { user, isNew };
     });

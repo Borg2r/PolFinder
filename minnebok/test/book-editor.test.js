@@ -381,9 +381,196 @@ test('en side som er ny for grunnlaget, men finnes hos dem (min egen lagring), r
   const mine = apply(added, { type: 'placeItem', pageId: 'nyside', slot: 0, item: { entryId: photo.id, mediaId: photo.media[0].id } });
   // Deres = min første lagring (siden uten bilde) pluss en annens tittel.
   const theirs = apply(added, { type: 'setBook', patch: { title: 'Annen tittel' } });
-  const { doc: merged, lost } = merge3(doc, mine, theirs);
+  const { doc: merged, lost } = merge3(doc, mine, theirs, [added]);
   assert.equal(lost, 0);
   assert.equal(merged.pages.filter((page) => page.id === 'nyside').length, 1);
   assert.equal(merged.pages.find((page) => page.id === 'nyside').items[0].entryId, photo.id);
   assert.equal(merged.title, 'Annen tittel');
+});
+
+// ---------- En lagring som kom fram, og så endret en annen siden den la til ----------
+
+/** Boka med en ny side med to bildeplasser (bilde 1 på første), og tre bilder å velge mellom. */
+function landedPage() {
+  const { doc, entries } = makeBook(30, 6);
+  const photos = entries.filter((entry) => entry.media?.length).slice(0, 3).map((entry) => ({ entryId: entry.id, mediaId: entry.media[0].id }));
+  const added = apply(doc, { type: 'addPage', pageId: 'nyside', afterPageId: doc.pages[2].id, template: 'p2-ll' });
+  const landed = apply(added, { type: 'placeItem', pageId: 'nyside', slot: 0, item: photos[0] });
+  return { doc, landed, photos };
+}
+const slotOf = (doc, slot) => doc.pages.find((page) => page.id === 'nyside').items[slot];
+
+test('en side min lagring la til (svaret ble borte), og som en annen har endret siden: det de gjorde, står', () => {
+  const { doc, landed, photos } = landedPage();
+  // Kari bytter bildet på den nye siden etter at lagringen min kom fram.
+  const theirs = apply(landed, { type: 'placeItem', pageId: 'nyside', slot: 0, item: photos[1] });
+  // Bildet mitt kom fram, og Kari byttet det etterpå: ingenting av mitt er tapt.
+  const after = merge3(doc, landed, theirs, [landed]);
+  assert.deepEqual(slotOf(after.doc, 0), photos[1], 'Karis bilde står');
+  assert.equal(after.lost, 0);
+  // Uten å vite hva som ble sendt, kan ingenting skrives over: Karis bilde står, og det sies fra.
+  const unknown = merge3(doc, landed, theirs);
+  assert.deepEqual(slotOf(unknown.doc, 0), photos[1]);
+  assert.equal(unknown.lost, 1);
+  // Endret jeg bildet igjen etter lagringen, har vi begge endret det: hennes står, og jeg får vite det.
+  const changedAgain = apply(landed, { type: 'placeItem', pageId: 'nyside', slot: 0, item: photos[2] });
+  const both = merge3(doc, changedAgain, theirs, [landed]);
+  assert.deepEqual(slotOf(both.doc, 0), photos[1]);
+  assert.equal(both.lost, 1);
+
+  // Det jeg har gjort med siden etter lagringen, kommer med der ingen andre har vært.
+  const mine = apply(landed, { type: 'placeItem', pageId: 'nyside', slot: 1, item: photos[2] });
+  const result = merge3(doc, mine, theirs, [landed]);
+  assert.deepEqual([slotOf(result.doc, 0), slotOf(result.doc, 1)], [photos[1], photos[2]]);
+  assert.equal(result.lost, 0);
+
+  // Har Kari byttet mal på siden, blir den stående – også når jeg har byttet mal selv.
+  const relaid = apply(landed, { type: 'setTemplate', pageId: 'nyside', template: 'p2-pp' });
+  const mineRelaid = apply(landed, { type: 'setTemplate', pageId: 'nyside', template: 'p3-row' });
+  const kept = merge3(doc, mineRelaid, relaid, [landed]);
+  assert.equal(kept.lost, 1);
+  assert.equal(kept.doc.pages.find((page) => page.id === 'nyside').template, 'p2-pp');
+  const untouched = merge3(doc, landed, relaid, [landed]);
+  assert.equal(untouched.lost, 0, 'har jeg ikke endret siden etter lagringen, er ingenting tapt');
+  assert.equal(untouched.doc.pages.find((page) => page.id === 'nyside').template, 'p2-pp');
+  // Ingen har rørt siden: min mal gjelder.
+  const titled = apply(landed, { type: 'setBook', patch: { title: 'Annen tittel' } });
+  const mineWins = merge3(doc, mineRelaid, titled, [landed]);
+  assert.equal(mineWins.lost, 0);
+  assert.equal(mineWins.doc.pages.find((page) => page.id === 'nyside').template, 'p3-row');
+  assert.equal(mineWins.doc.title, 'Annen tittel');
+});
+
+test('økta: svaret ble borte, Kari endret den nye siden, og så kom 409 – Karis bilde blir stående', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  memoryStorage.clear();
+  const { doc: v5, photos } = (() => {
+    const { doc, entries } = makeBook(30, 6);
+    return { doc, photos: entries.filter((entry) => entry.media?.length).slice(0, 3).map((entry) => ({ entryId: entry.id, mediaId: entry.media[0].id })) };
+  })();
+  const server = { id: 'B6', version: 5, doc: v5, updatedBy: { id: 'kari', name: 'Kari' } };
+  let dropResponse = true;
+  const puts = [];
+  const api = {
+    async putBook(f, b, { doc, baseVersion }) {
+      puts.push(baseVersion);
+      if (baseVersion !== server.version) throw conflict();
+      server.doc = JSON.parse(JSON.stringify(doc));
+      server.version += 1;
+      server.updatedBy = { id: 'ola', name: 'Ola' };
+      if (dropResponse) {
+        dropResponse = false;
+        throw offline();
+      }
+      return { book: { version: server.version } };
+    },
+    async book() {
+      return { book: JSON.parse(JSON.stringify(server)) };
+    },
+  };
+  const session = new EditorSession({ api, familyId: 'F', book: { id: 'B6', version: 5, doc: v5 }, userId: 'ola' });
+  session.apply([
+    { type: 'addPage', pageId: 'nyside', afterPageId: v5.pages[2].id, template: 'p2-ll' },
+    { type: 'placeItem', pageId: 'nyside', slot: 0, item: photos[0] },
+  ]);
+  await session.flush();
+  assert.equal(session.getState().save, 'retry');
+  assert.equal(server.version, 6, 'lagringen kom fram');
+  // Ola legger et bilde til i den andre plassen mens han venter.
+  session.apply([{ type: 'placeItem', pageId: 'nyside', slot: 1, item: photos[2] }]);
+
+  // Kari bytter det første bildet på den nye siden før Ola får prøvd igjen.
+  server.doc = apply(server.doc, { type: 'placeItem', pageId: 'nyside', slot: 0, item: photos[1] });
+  server.version = 7;
+  server.updatedBy = { id: 'kari', name: 'Kari' };
+  await settle(t, 2000);
+  await settle(t, 0);
+  const page = server.doc.pages.find((item) => item.id === 'nyside');
+  assert.deepEqual(page.items[0], photos[1], 'Karis bilde står');
+  assert.deepEqual(page.items[1], photos[2], 'og Olas nye bilde kom med');
+  assert.equal(session.getState().notice?.name, 'Kari');
+  assert.equal(session.getState().notice?.lost, 0);
+  assert.equal(session.getState().save, 'saved');
+  session.dispose();
+});
+
+test('ulagret kopi med en lagring som kom fram etter at siden ble lukket: andres endring på siden blir ikke overskrevet', () => {
+  memoryStorage.clear();
+  const { doc, landed, photos } = landedPage();
+  // Siden ble lukket mens lagringen var på vei. Den kom fram, og Kari endret siden etterpå.
+  localStorage.setItem('minnebok:book:B7:pending:ola', JSON.stringify({ baseVersion: 5, base: doc, mine: landed, sent: [landed], at: Date.now(), userId: 'ola' }));
+  const theirs = apply(landed, { type: 'placeItem', pageId: 'nyside', slot: 0, item: photos[1] });
+  assert.equal(readPending('B7', { id: 'B7', version: 7, doc: theirs }, 'ola'), null, 'ingenting av mitt å hente fram');
+  assert.equal(localStorage.getItem('minnebok:book:B7:pending:ola'), null, 'kopien er ryddet bort');
+});
+
+// ---------- Spørsmålet om en ulagret kopi: den blir liggende til brukeren har svart ----------
+
+test('en kopi brukeren ikke har svart på, overlever at editoren lukkes, appen legges bort og siden lukkes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { doc: v1 } = makeBook(30, 5);
+  const ola = apply(v1, { type: 'setBook', patch: { title: 'Olas tittel' } });
+  const server = { id: 'B8', version: 7, doc: ola, updatedBy: { id: 'ola', name: 'Ola' } };
+  // Kari la til en side for over et døgn siden, men det ble aldri lagret. Ola har lagret siden.
+  const kari = apply(v1, { type: 'addPage', pageId: 'kariside', afterPageId: v1.pages[3].id, template: 'p1' });
+  const copy = { baseVersion: 1, base: v1, mine: kari, at: Date.now() - 25 * 60 * 60 * 1000, userId: 'kari' };
+  const api = { putBook: async () => ({ book: { version: 8 } }), book: async () => ({ book: server }) };
+  const stored = () => localStorage.getItem('minnebok:book:B8:pending:kari') ?? localStorage.getItem('minnebok:book:B8:offer:kari');
+  const open = (askRestore) => new EditorSession({ api, familyId: 'F', book: server, userId: 'kari', askRestore });
+  const never = () => new Promise(() => {});
+
+  const leaving = {
+    'editoren lukkes': (session) => session.dispose(),
+    'siden lukkes': (session) => session.onPageHide(),
+    'appen legges bort': (session) => {
+      document.visibilityState = 'hidden';
+      session.onHidden();
+      document.visibilityState = 'visible';
+    },
+  };
+  for (const [label, leave] of Object.entries(leaving)) {
+    memoryStorage.clear();
+    localStorage.setItem('minnebok:book:B8:pending:kari', JSON.stringify(copy));
+    const session = open(never);
+    await settle(t, 0);
+    leave(session);
+    await settle(t, 2000);
+    assert.notEqual(stored(), null, `kopien står når ${label}`);
+    const again = readPending('B8', server, 'kari');
+    assert.equal(again?.ask, true, `og spørsmålet kommer igjen (${label})`);
+    assert.ok(again.doc.pages.some((page) => page.id === 'kariside'));
+    session.dispose();
+  }
+
+  // Lukket uten svar (Escape, tilbake): spørsmålet kommer igjen.
+  memoryStorage.clear();
+  localStorage.setItem('minnebok:book:B8:pending:kari', JSON.stringify(copy));
+  let asked = 0;
+  for (const answer of ['later', 'later']) {
+    const session = open(async () => (asked += 1, answer));
+    await settle(t, 0);
+    session.dispose();
+  }
+  assert.equal(asked, 2, 'spurt hver gang');
+  assert.notEqual(stored(), null);
+
+  // «Behold boka slik den er»: kopien er borte for godt.
+  const declined = open(async () => 'theirs');
+  await settle(t, 0);
+  declined.dispose();
+  assert.equal(stored(), null);
+  assert.equal(readPending('B8', server, 'kari'), null);
+
+  // «Hent fram mine»: kopien blir en del av økta, og er trygg til den er lagret.
+  memoryStorage.clear();
+  localStorage.setItem('minnebok:book:B8:pending:kari', JSON.stringify(copy));
+  const accepted = open(async () => 'mine');
+  await settle(t, 0);
+  assert.ok(accepted.getState().doc.pages.some((page) => page.id === 'kariside'), 'Karis side er hentet fram');
+  assert.equal(accepted.getState().doc.title, 'Olas tittel', 'og Olas tittel står');
+  assert.equal(localStorage.getItem('minnebok:book:B8:offer:kari'), null, 'spørsmålet er besvart');
+  assert.notEqual(localStorage.getItem('minnebok:book:B8:pending:kari'), null, 'det ulagrede er speilet');
+  await accepted.flush();
+  assert.equal(stored(), null, 'lagret og ryddet');
+  accepted.dispose();
 });

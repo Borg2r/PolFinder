@@ -179,7 +179,7 @@ function CaptureSheet({ type, preset, familyId, userId }) {
           // er «lagret på enheten» ikke sant: si fra, så appen ikke lukkes før det er ute.
           if (!outbox.isVolatile(item.id)) return;
           savedToast?.();
-          savedToast = toast('Minnet er bare lagret i appen. Hold den åpen til det er sendt.', { tone: 'danger', duration: 12_000 });
+          savedToast = toast('Minnet er bare lagret i appen. Hold den åpen til det er sendt.', { tone: 'danger', duration: 12_000, sticky: true });
         })
         .catch(() => {
           toast('Fikk ikke lagret minnet på enheten. Prøv igjen.', { tone: 'danger' });

@@ -101,8 +101,16 @@ disk**. GitHub Pages holder ikke: der finnes ingen tjener og ingen database.
      «E-post: forbindelsen til smtp-tjeneren virker.» i loggen.
    - `MAIL_DAILY_CAP` (standard 500) er en nødbrems for hvor mange e-poster som sendes i
      døgnet, engangskoder og invitasjoner sammen. En femtedel er holdt av til engangskoder
-     for dem som allerede har konto, så de kan logge inn selv om noen har brukt opp
-     resten. Er hele kvoten brukt, får den som ber om kode beskjed om å prøve igjen senere.
+     for dem som allerede har konto (to per adresse i døgnet), så de kan logge inn selv om
+     noen har brukt opp resten. Er hele kvoten brukt, får den som ber om kode beskjed om å
+     prøve igjen senere.
+     - Med `SIGNUP_MODE=invite` kan fremmede ikke røre det som er holdt av.
+     - Med `SIGNUP_MODE=open` kan hvem som helst lage kontoer. Der får bare kontoer som er
+       minst en uke gamle, bruke det som er holdt av, og det lages høyst ti nye kontoer i
+       døgnet fra samme sted. Den som har laget mange kontoer fra mange steder dager i
+       forveien, kan likevel bruke det opp. Da er det bare de som allerede er logget inn,
+       som kommer inn i appen før døgnet er omme. Så lenge det meste av kvoten er brukt,
+       viser svaret også om en adresse har en slik konto.
 
    SMTP-klienten og Resend-oppsettet er testet mot en lokal testtjener og et etterlignet
    API, ikke mot en ekte leverandør. Sjekk loggen første gang.
@@ -145,12 +153,14 @@ databasefila mens tjeneren skriver, kan bli ødelagt.
 
 - Appen er privat. Med `SIGNUP_MODE=invite` får bare kjente adresser kode, og svaret er det
   samme for alle adresser. Innloggingen røper derfor ikke hvem som er med.
-- Med `SIGNUP_MODE=open` kan hvem som helst lage en minnebok og invitere. En som allerede
-  har konto, blir da ikke lagt til av andre: invitasjonen venter til personen selv sier ja
-  eller logger inn med kode, og den som inviterer, får samme svar som for en ukjent adresse.
+- Med `SIGNUP_MODE=open` kan hvem som helst lage en minnebok og invitere. Da blir ingen
+  lagt til av andre: invitasjonen venter til personen selv sier ja («Bli med») – å logge
+  inn er ikke nok – og den som inviterer, får samme svar som for en ukjent adresse.
 - Bilder og minner vises bare til medlemmer av familien. Tjenestearbeideren lagrer aldri
-  svar fra API-et på enheten, og utlogging ber nettleseren tømme mellomlageret – også når
-  innloggingen på enheten alt var avsluttet (f.eks. med «Logg ut alle enheter» fra en annen).
+  svar fra API-et på enheten, og utlogging ber nettleseren tømme mellomlageret. Det skjer
+  også når appen oppdager at innloggingen alt er avsluttet (utløpt, eller «Logg ut alle
+  enheter» fra en annen). Minner som ikke er sendt ennå, blir liggende på enheten og
+  sendes når den samme personen logger inn igjen. Logger en annen inn, sendes de ikke.
 - Ingen data sendes til andre enn e-postleverandøren, og den får bare adressen og koden
   eller invitasjonen.
 - Loggen viser aldri hele e-postadresser, koder eller innloggingsnøkler.

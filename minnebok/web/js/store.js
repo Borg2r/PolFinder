@@ -106,6 +106,19 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
     store.set({ ...INITIAL_STATE, status: 'anon', online: store.get().online });
   }
 
+  /**
+   * Tjeneren svarte 401: innloggingen er utløpt, eller avsluttet med «Logg ut alle enheter»
+   * fra en annen enhet. Da ber vi tjeneren logge ut her også, som når brukeren trykker
+   * «Logg ut»: svaret ber nettleseren tømme mellomlageret, så familiens bilder ikke blir
+   * liggende på en lånt maskin. Det krever ingen gyldig innlogging. (Minner som ikke er
+   * sendt, blir liggende: de sendes når den samme personen logger inn igjen.)
+   */
+  function sessionEnded() {
+    const wasSignedIn = Boolean(store.get().user);
+    becomeAnon();
+    if (wasSignedIn) api.logout?.().catch(() => {});
+  }
+
   function saveSnapshot(state) {
     if (state.status !== 'ready' || !state.user) return;
     // Bare det som trengs for å åpne appen og lagre et minne. Medlemmenes
@@ -303,7 +316,7 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
   const isOwner = () => store.get().role === 'owner';
 
   api.configure?.({
-    onUnauthorized: becomeAnon,
+    onUnauthorized: sessionEnded,
     onNetwork: (ok) => store.set({ online: ok }),
   });
   store.subscribe(saveSnapshot);

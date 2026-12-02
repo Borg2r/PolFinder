@@ -99,7 +99,7 @@ function InviteSheet({ familyName, close }) {
     >
       <form id=${formId} class="fam-form" onSubmit=${send} novalidate>
         <p class="fam-form-lead">
-          Vi sender en invitasjon på e-post. De logger inn med akkurat denne adressen – da er de med i ${familyName}.
+          Vi sender en invitasjon på e-post. De logger inn med akkurat denne adressen for å bli med i ${familyName}.
         </p>
         ${errors.form && html`<${Banner} tone="danger">${errors.form}<//>`}
         <${Field} label="E-postadresse" error=${errors.email}>

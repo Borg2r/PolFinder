@@ -100,11 +100,18 @@ ${origin}
  * E-posten til en som er invitert til en minnebok. Lenka har ingen hemmelighet: den åpner
  * bare appen. Det er engangskoden ved innlogging som viser at adressen er mottakerens.
  * «Minnebok» er appen; «minneboka» er familiens egen.
+ *
+ * askFirst: med åpen registrering blir ingen medlem av å logge inn – mottakeren må selv si
+ * ja i appen (routes/families.js). Da skal e-posten si det, så ingen tror at det å la være
+ * å svare er det samme som å si nei, eller at innloggingen alene gjør dem til medlem.
  */
-export function inviteMail({ inviterName, familyName, origin }) {
+export function inviteMail({ inviterName, familyName, origin, askFirst = false }) {
   const who = mailSafeName(inviterName, 'Noen i familien');
   const family = mailSafeName(familyName, 'uten navn');
   const subject = `${who} har invitert deg til minneboka «${family}»`;
+  const login = 'Logg inn med e-postadressen denne e-posten kom til. Du får en engangskode på e-post og trenger ikke noe passord.';
+  const answer = 'Trykk «Bli med» i appen hvis du vil være med.';
+  const nothingYet = askFirst ? 'Ingenting skjer før du selv sier ja.' : 'Ingenting skjer før du selv logger inn.';
   const text = `Hei,
 
 ${who} har invitert deg til minneboka «${family}» – et sted der familien samler sitater, milepæler og bilder av ungene.
@@ -112,9 +119,10 @@ ${who} har invitert deg til minneboka «${family}» – et sted der familien sam
 Slik kommer du inn:
 
   1. Åpne ${origin}
-  2. Logg inn med e-postadressen denne e-posten kom til. Du får en engangskode på e-post og trenger ikke noe passord.
-
-Vet du ikke hva dette gjelder? Da kan du se bort fra denne e-posten. Ingenting skjer før du selv logger inn.
+  2. ${login}
+${askFirst ? `  3. ${answer}
+` : ''}
+Vet du ikke hva dette gjelder? Da kan du se bort fra denne e-posten. ${nothingYet}
 
 Hilsen Minnebok
 `;
@@ -125,9 +133,9 @@ Hilsen Minnebok
     `<p style="${P}">Hei,</p>
 <p style="${P}"><strong>${escapeHtml(who)}</strong> har invitert deg til minneboka <strong>«${escapeHtml(family)}»</strong> – et sted der familien samler sitater, milepæler og bilder av ungene.</p>
 <p style="margin:0 0 20px"><a class="box" href="${escapeHtml(origin)}" style="${button}">Åpne Minnebok</a></p>
-<p style="${P}">Logg inn med e-postadressen denne e-posten kom til. Du får en engangskode på e-post og trenger ikke noe passord.</p>
+<p style="${P}">${escapeHtml(login)}${askFirst ? ` ${escapeHtml(answer)}` : ''}</p>
 <p class="muted" style="${MUTED}">Virker ikke knappen? Åpne ${escapeHtml(origin)} i nettleseren.</p>
-<p class="muted" style="${MUTED}">Vet du ikke hva dette gjelder? Da kan du se bort fra denne e-posten. Ingenting skjer før du selv logger inn.</p>`,
+<p class="muted" style="${MUTED}">Vet du ikke hva dette gjelder? Da kan du se bort fra denne e-posten. ${escapeHtml(nothingYet)}</p>`,
   );
   return { subject, text, html };
 }

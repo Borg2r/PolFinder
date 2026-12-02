@@ -56,7 +56,9 @@ function onPopState(event) {
     // lukkes eller spør først (og da legger det et nytt steg).
     holds.pop();
     top.onBack();
-    if (currentUrl() !== top.url) update();
+    // Er adressen en annen enn den skjermen viser (ble den byttet mens arket var åpent),
+    // tegnes skjermen for adressen – ellers ville de to vist hver sin ting.
+    if (currentUrl() !== shownUrl) update();
     return;
   }
   update();

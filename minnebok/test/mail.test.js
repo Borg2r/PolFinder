@@ -93,6 +93,16 @@ test('invitasjonen sier hvem som inviterte, til hvilken minnebok, og hvordan en 
   // Lenka er bare adressen til appen: ingen kode, ingen nøkkel, ingenting å stjele.
   assert.doesNotMatch(mail.html + mail.text, /[?&#](token|code|key|invite)=/i);
 
+  assert.match(mail.text, /Ingenting skjer før du selv logger inn\./);
+  assert.doesNotMatch(mail.text + mail.html, /Bli med/);
+
+  // Med åpen registrering blir ingen medlem av å logge inn: e-posten sier at de må si ja.
+  const ask = inviteMail({ inviterName: 'Kari Hansen', familyName: 'Familien Hansen', origin: ORIGIN, askFirst: true });
+  assert.match(ask.text, /\n {2}3\. Trykk «Bli med» i appen hvis du vil være med\.\n/);
+  assert.match(ask.text, /Ingenting skjer før du selv sier ja\./);
+  assert.ok(ask.html.includes('Trykk «Bli med» i appen') && ask.html.includes('Ingenting skjer før du selv sier ja.'));
+  assert.doesNotMatch(ask.text + ask.html, /før du selv logger inn/);
+
   // En bruker som ennå ikke har skrevet inn navnet sitt.
   const anonymous = inviteMail({ inviterName: '', familyName: 'Hansen', origin: ORIGIN });
   assert.equal(anonymous.subject, 'Noen i familien har invitert deg til minneboka «Hansen»');

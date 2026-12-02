@@ -5,6 +5,11 @@
 // i OWNER_EMAILS). Med åpen registrering kan hvem som helst be om koder og sende
 // invitasjoner. Brukte noen opp hele kvoten på den måten, kunne ingen av dem som allerede
 // bruker appen, logge inn før døgnet var omme.
+//
+// Hvem som får bruke den avsatte delen, og hvor mye hver adresse får av den, bestemmes i
+// routes/auth.js. Med åpen registrering kan hvem som helst lage kontoer, så der er det
+// ikke nok å ha en konto: kontoen må ha noen dager på baken, og hver adresse får bare et
+// par koder fra den avsatte delen i døgnet.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Andelen av MAIL_DAILY_CAP som bare engangskoder til kjente adresser kan bruke. */
@@ -18,15 +23,25 @@ export function createMailBudget({ config, limiter }) {
   const shared = cap - Math.floor(cap * RESERVED_SHARE);
   const sentToday = () => limiter.count('mail', '*', DAY_MS);
 
+  /**
+   * Hvilken del av kvoten kan én e-post til bruke? 'shared' (den vanlige delen),
+   * 'reserve' (den avsatte – bare for engangskoder til adresser som får bruke den,
+   * `reserve: true`), eller false: ingen.
+   */
+  function room({ reserve = false } = {}) {
+    const sent = sentToday();
+    if (sent < shared) return 'shared';
+    if (reserve && sent < cap) return 'reserve';
+    return false;
+  }
+
   return {
     cap,
     /** Er hele døgnets kvote brukt opp? Da sendes ingenting, til noen. */
     exhausted: () => sentToday() >= cap,
-    /**
-     * Er det plass til én e-post til? `known`: en engangskode til en som allerede har
-     * konto, eller er eier – den kan også bruke den avsatte delen.
-     */
-    allows: ({ known = false } = {}) => sentToday() < (known ? cap : shared),
+    room,
+    /** Er det plass til én e-post til? Se room(). */
+    allows: (options) => room(options) !== false,
     /** Teller én e-post. Gjøres før sendingen: en leverandør som feiler, kan likevel ha levert. */
     take: () => limiter.hit('mail', '*'),
   };

@@ -2,13 +2,17 @@
 // og invitasjoner.
 //
 // Deling skjer ved å legge til en e-postadresse. Det finnes ingen hemmelig lenke å
-// sende videre: den som logger inn med adressen (og dermed har vist at den er deres),
-// er med. Har adressen allerede en bruker, blir den medlem med en gang – men bare med
-// lukket registrering (SIGNUP_MODE=invite), der alle som kan invitere, er sluppet inn av
-// eierne. Med åpen registrering kan hvem som helst lage en minnebok og invitere. Da
-// venter invitasjonen til brukeren selv sier ja, og svaret er det samme som for en
-// adresse uten bruker. Ellers kunne en fremmed brukt invitasjonen til å finne ut hvem
-// som bruker appen og hva de heter, og lagt dem til i hva som helst.
+// sende videre: den som logger inn med adressen, har vist at den er deres.
+//
+// Med lukket registrering (SIGNUP_MODE=invite) er alle som kan invitere, sluppet inn av
+// eierne. Da er den som logger inn med en invitert adresse, med – og har adressen
+// allerede en bruker, blir den medlem med en gang.
+//
+// Med åpen registrering kan hvem som helst lage en minnebok og invitere. Da venter
+// invitasjonen til brukeren selv sier ja («Bli med»), også når brukeren logger inn, og
+// svaret til den som inviterer er det samme som for en adresse uten bruker. Ellers kunne
+// en fremmed brukt invitasjonen til å finne ut hvem som bruker appen og hva de heter, og
+// lagt dem til i hva som helst.
 
 import { iso } from '../db.js';
 import { conflict, empty, forbidden, json, notFound } from '../http/respond.js';
@@ -208,7 +212,12 @@ export default function register(router, services) {
     limiter.hit('invite_mail', email);
     mailBudget.take();
     try {
-      const message = inviteMail({ inviterName: ctx.user.name, familyName: ctx.family.name, origin: config.origin });
+      const message = inviteMail({
+        inviterName: ctx.user.name,
+        familyName: ctx.family.name,
+        origin: config.origin,
+        askFirst: config.signupMode === 'open',
+      });
       await services.mail.send({ to: email, ...message });
       return true;
     } catch (error) {
@@ -445,9 +454,9 @@ export default function register(router, services) {
 
   // ---------- Invitasjoner til meg ----------
   //
-  // En som har bruker og blir invitert med åpen registrering, sier selv ja eller nei
-  // (listen står i GET /api/me). Logger brukeren inn med kode på nytt, blir invitasjonene
-  // til medlemskap som for en ny bruker.
+  // Med åpen registrering sier den som er invitert, selv ja eller nei – enten adressen
+  // hadde bruker fra før eller ikke (listen står i GET /api/me). Innlogging alene gjør
+  // ingen til medlem (se routes/auth.js).
 
   router.post('/api/me/invites/:iid/accept', { access: 'user' }, (ctx) => {
     const { iid } = ctx.params;

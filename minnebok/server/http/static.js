@@ -35,8 +35,9 @@ const BUILD_LINE = "const BUILD = 'dev';";
 
 /**
  * Fingeravtrykket: sti, størrelse og endringstid for alle filene under web/ og shared/.
- * Regnes ut hver gang sw.js hentes (det er sjelden), så det stemmer også når filene endres
- * mens tjeneren kjører (npm run dev).
+ * Regnes ut når sw.js hentes, så det stemmer også når filene endres mens tjeneren kjører
+ * (npm run dev). Det er de samme opplysningene som ETag for hver fil bygger på: en
+ * utgave som ikke gir ny ETag, ville uansett ikke gitt nye filer i nettleseren.
  */
 export async function buildId() {
   const hash = createHash('sha256');
@@ -54,8 +55,31 @@ export async function buildId() {
   return hash.digest('hex').slice(0, 16);
 }
 
+// sw.js hentes ved hver sidevisning, og uten innlogging. Forespørsler som kommer samtidig,
+// deler én gjennomgang av filene, så en flom av dem ikke legger beslag på trådene som også
+// leser bilder og filer. Svikter gjennomgangen (en mappe kan ikke leses), gjelder utgaven
+// fra forrige gang – ellers ville sw.js svart 500, og ingen fått nye utgaver.
+let scanning = null;
+let lastBuild = null;
+
+function currentBuild() {
+  scanning ??= buildId()
+    .then((build) => {
+      lastBuild = build;
+      return build;
+    })
+    .catch((error) => {
+      if (lastBuild === null) throw error;
+      return lastBuild;
+    })
+    .finally(() => {
+      scanning = null;
+    });
+  return scanning;
+}
+
 async function serviceWorker(found, requestHeaders, headers) {
-  const build = await buildId();
+  const build = await currentBuild();
   const etag = `"sw-${build}"`;
   const withTag = { ...headers, etag };
   if (requestHeaders['if-none-match'] === etag) return { status: 304, headers: withTag, body: null };

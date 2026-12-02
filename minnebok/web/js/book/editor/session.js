@@ -15,6 +15,8 @@
 // nettet før lagringen, hentes endringene fram igjen neste gang boka åpnes. Har andre
 // lagret boka siden, og kopien ikke lar seg flette uten at noe går tapt (eller den er
 // gammel), spørres brukeren først – en glemt kopi skal aldri overskrive andres arbeid.
+// Kopien blir liggende til brukeren har svart: går brukeren fra spørsmålet (tilbake,
+// Escape, bytter app), kommer det igjen neste gang boka åpnes.
 
 import { validateDoc } from '../../../../shared/book/model.js';
 import { applyAll } from '../../../../shared/book/ops.js';
@@ -38,6 +40,10 @@ const ASK_AFTER_MS = 24 * 60 * 60 * 1000;
 // Kopien hører til den som skrev den. Logger en annen inn på samme enhet (etter at den
 // første ble logget ut av tjeneren), skal de verken få den flettet inn eller lagret i sitt navn.
 const pendingKey = (bookId, userId) => `book:${bookId}:pending:${userId ?? 'ukjent'}`;
+// En kopi brukeren er spurt om, men ikke har svart på. Den ligger for seg selv, så økta –
+// som speiler sitt eget ulagrede arbeid til pendingKey og rydder når alt er lagret – aldri
+// kan slette den. Bare et svar gjør det (se resolveOffer).
+const offerKey = (bookId, userId) => `book:${bookId}:offer:${userId ?? 'ukjent'}`;
 // Utgaven før kopien fikk eier. Den kan ikke knyttes til noen, så den ryddes bort.
 const legacyKey = (bookId) => `book:${bookId}:pending`;
 
@@ -53,19 +59,19 @@ function sameSaved(sent, onServer) {
 }
 
 /**
- * Det som lå ulagret fra sist, som et dokument basert på serverens versjon – eller null.
- * `ask`: kopien skal ikke tas i bruk uten at brukeren sier ja (se over).
- * @returns {{ doc: object, lost: number, replaced: boolean, at: number, ask: boolean } | null}
+ * En lagret kopi (under `key`) som et dokument basert på serverens versjon – eller null.
+ * `asked`: brukeren er spurt om den før, og skal spørres igjen.
  */
-export function readPending(bookId, book, userId, now = Date.now()) {
-  setPref(legacyKey(bookId), null);
-  const key = pendingKey(bookId, userId);
+function readCopy(key, book, now, asked = false) {
   const stored = getPref(key);
   if (!stored || typeof stored !== 'object' || !stored.mine || !stored.base) return null;
   try {
     const mine = validateDoc(stored.mine);
     const same = stored.baseVersion === book.version;
-    const result = same ? { doc: mine, lost: 0, replaced: false } : merge3(validateDoc(stored.base), mine, book.doc);
+    // Det som ble sendt uten svar (se EditorSession.unconfirmed): kom det fram, er sidene
+    // det la til, mine – og bare det som fortsatt står slik jeg sendte det, kan overskrives.
+    const sent = Array.isArray(stored.sent) ? stored.sent.map((doc) => validateDoc(doc)) : [];
+    const result = same ? { doc: mine, lost: 0, replaced: false } : merge3(validateDoc(stored.base), mine, book.doc, sent);
     // Kom lagringen fram likevel (siden ble lukket mens svaret var på vei), er det ingenting å hente.
     if (sameDoc(result.doc, book.doc)) {
       setPref(key, null);
@@ -75,12 +81,35 @@ export function readPending(bookId, book, userId, now = Date.now()) {
     // Samme versjon: kopien er bare mitt eget arbeid oppå det som er lagret, og trygg å
     // hente fram. Ellers har andre lagret siden – da spør vi når flettingen ville tatt
     // bort noe (et nytt forslag erstatter alle sidene) eller kopien er gammel og glemt.
-    const ask = !same && (result.replaced || result.lost > 0 || now - at > ASK_AFTER_MS);
+    // En kopi brukeren alt er spurt om, hentes aldri fram uten å spørre igjen.
+    const ask = asked || (!same && (result.replaced || result.lost > 0 || now - at > ASK_AFTER_MS));
     return { doc: result.doc, lost: result.lost, replaced: Boolean(result.replaced), at, ask };
   } catch {
     setPref(key, null);
     return null;
   }
+}
+
+/** Flytter en lagret verdi. Er lageret fullt, gjøres det plass ved å slette den gamle først. */
+function moveCopy(from, to) {
+  const copy = getPref(from);
+  setPref(to, copy);
+  if (getPref(to) === null) {
+    setPref(from, null);
+    setPref(to, copy);
+  }
+  setPref(from, null);
+}
+
+/**
+ * Det som lå ulagret fra sist, som et dokument basert på serverens versjon – eller null.
+ * `ask`: kopien skal ikke tas i bruk uten at brukeren sier ja (se over). En kopi som
+ * venter på svar, går foran.
+ * @returns {{ doc: object, lost: number, replaced: boolean, at: number, ask: boolean } | null}
+ */
+export function readPending(bookId, book, userId, now = Date.now()) {
+  setPref(legacyKey(bookId), null);
+  return readCopy(offerKey(bookId, userId), book, now, true) ?? readCopy(pendingKey(bookId, userId), book, now);
 }
 
 /**
@@ -97,9 +126,10 @@ export class EditorSession {
    * @param {object} options.book boka slik tjeneren ga den ({ id, version, doc })
    * @param {string} [options.userId] den innloggede, for å kjenne igjen egne lagringer fra et annet vindu
    * @param {(info: { name: string, self: boolean }) => Promise<'mine'|'theirs'>} [options.askReplace]
-   * @param {(info: { name: string, self: boolean, at: number, replaced: boolean, lost: number }) => Promise<'mine'|'theirs'>} [options.askRestore]
+   * @param {(info: { name: string, self: boolean, at: number, replaced: boolean, lost: number }) => Promise<'mine'|'theirs'|'later'>} [options.askRestore]
    *   en ulagret kopi fra sist kan ikke hentes fram uten å ta bort noe av det andre har lagret
-   *   siden: hent den fram ('mine') eller behold den lagrede boka. Uten: den lagrede beholdes.
+   *   siden: hent den fram ('mine'), behold den lagrede boka og glem kopien ('theirs'), eller
+   *   ikke svar nå ('later': kopien blir liggende, og spørsmålet kommer igjen). Uten: 'later'.
    */
   constructor({ api, familyId, book, userId = null, askReplace = null, askRestore = null }) {
     this.api = api;
@@ -124,10 +154,21 @@ export class EditorSession {
      * kommet fram likevel – da skal den kjennes igjen, ikke behandles som noen andres.
      */
     this.unconfirmed = [];
+    /** Dokumentet som er på vei til tjeneren nå (se send). */
+    this.sending = null;
 
-    const restored = readPending(this.bookId, book, userId);
+    setPref(legacyKey(this.bookId), null);
+    const now = Date.now();
+    const offered = readCopy(offerKey(this.bookId, userId), book, now, true);
+    const restored = readCopy(pendingKey(this.bookId, userId), book, now);
     // Kopien hentes fram som et vanlig angresteg oppå den lagrede boka: «Angre» tar den bort igjen.
     const quiet = restored && !restored.ask ? restored : null;
+    // En kopi det må spørres om, flyttes ut av økta sin egen plass før økta begynner å
+    // speile – ellers ville den blitt slettet idet økta rydder etter seg (alt er jo lagret).
+    // Bare én kopi venter på svar: kommer det en ny, gjelder den, for den bygger på boka
+    // slik brukeren sist så den.
+    if (restored?.ask) moveCopy(pendingKey(this.bookId, userId), offerKey(this.bookId, userId));
+    const offer = restored?.ask ? restored : offered;
     const history = createHistory(book.doc);
     this.state = {
       doc: book.doc,
@@ -143,7 +184,7 @@ export class EditorSession {
     this.set({});
     if (quiet) this.schedule(300);
     /** En kopi brukeren må svare på før den tas i bruk. */
-    this.offer = restored?.ask ? { ...restored, base: book.doc } : null;
+    this.offer = offer ? { ...offer, base: book.doc } : null;
     if (this.offer) setTimeout(() => this.resolveOffer(), 0);
 
     this.onHidden = () => {
@@ -237,17 +278,24 @@ export class EditorSession {
       replaced: offer.replaced,
       lost: offer.lost,
     };
-    const choice = this.askRestore ? await this.askRestore(info) : 'theirs';
+    const choice = this.askRestore ? await this.askRestore(info) : 'later';
+    // Editoren ble lukket mens spørsmålet sto åpent: kopien ligger der neste gang.
     if (this.disposed) return;
-    if (choice !== 'mine') {
-      // Brukeren valgte den lagrede boka: kopien skal ikke spørres om igjen.
-      setPref(pendingKey(this.bookId, this.userId), null);
+    const key = offerKey(this.bookId, this.userId);
+    if (choice === 'theirs') {
+      // Brukeren valgte uttrykkelig den lagrede boka: kopien skal ikke spørres om igjen.
+      setPref(key, null);
       return;
     }
+    // Ikke svart (Escape, tilbake, trykk utenfor): spørsmålet kommer igjen neste gang.
+    if (choice !== 'mine') return;
     // Flettingen ble gjort mot boka slik den var da editoren åpnet. Har brukeren rukket å
     // endre noe (eller noe er lagret) i mellomtiden, flettes kopien inn i det som gjelder nå.
     const doc = this.state.doc === offer.base ? offer.doc : merge3(offer.base, offer.doc, this.state.doc).doc;
     this.edit(doc);
+    // Nå er kopien en del av økta, og speiles som annet ulagret arbeid til den er lagret.
+    this.mirror();
+    setPref(key, null);
     this.set({ restored: true, notice: offer.lost > 0 ? { ...info, lost: offer.lost } : null });
   }
 
@@ -283,10 +331,15 @@ export class EditorSession {
   mirror() {
     clearTimeout(this.mirrorTimer);
     const doc = this.state.doc;
-    setPref(
-      pendingKey(this.bookId, this.userId),
-      doc === this.saved ? null : { baseVersion: this.version, base: this.saved, mine: doc, at: Date.now(), userId: this.userId },
-    );
+    if (doc === this.saved) {
+      setPref(pendingKey(this.bookId, this.userId), null);
+      return;
+    }
+    const copy = { baseVersion: this.version, base: this.saved, mine: doc, at: Date.now(), userId: this.userId };
+    // Det som er sendt uten svar, kan ha kommet fram (se readCopy).
+    const sent = this.sending ? [...this.unconfirmed, this.sending] : this.unconfirmed;
+    if (sent.length > 0) copy.sent = sent;
+    setPref(pendingKey(this.bookId, this.userId), copy);
   }
 
   async save() {
@@ -324,6 +377,7 @@ export class EditorSession {
   async send() {
     const sending = this.state.doc;
     this.set({ save: 'saving' });
+    this.sending = sending;
     try {
       const { book } = await this.api.putBook(this.familyId, this.bookId, { doc: sending, baseVersion: this.version });
       // Dokumentet er gyldig fra før, så tjenerens normalisering endrer ingenting: vi
@@ -337,7 +391,11 @@ export class EditorSession {
       // Et klart nei (4xx) betyr at ingenting ble lagret. Ellers vet vi ikke.
       const status = Number(error?.status) || 0;
       if (status < 400 || status >= 500) this.unconfirmed = [...this.unconfirmed.slice(-4), sending];
+      // Ikke lenger på vei: kan den ha kommet fram, står den nå i unconfirmed (failed speiler).
+      this.sending = null;
       await this.failed(error);
+    } finally {
+      this.sending = null;
     }
   }
 
@@ -374,7 +432,8 @@ export class EditorSession {
     // Den «andre» lagringen var min egen: forrige forsøk kom fram, men svaret ble borte på
     // veien (vanlig for store bøker på mobilnett). Da er det ingenting å flette – bare
     // bygg videre på den, med angrehistorikken i behold.
-    const landed = this.unconfirmed.findLast((sent) => sameSaved(sent, fresh.doc));
+    const sent = this.unconfirmed;
+    const landed = sent.findLast((doc) => sameSaved(doc, fresh.doc));
     this.unconfirmed = [];
     if (landed) {
       this.saved = landed;
@@ -386,12 +445,14 @@ export class EditorSession {
     }
     const who = fresh.updatedBy ?? current?.updatedBy ?? null;
     const info = { name: who?.name || 'Noen andre', self: Boolean(who && this.userId && who.id === this.userId) };
-    let result = merge3(this.saved, this.state.doc, fresh.doc);
+    // Kom en av lagringene uten svar fram, og noen har endret boka etterpå, kjenner
+    // flettingen igjen sidene den la til – uten å skrive over det andre har gjort med dem.
+    let result = merge3(this.saved, this.state.doc, fresh.doc, sent);
     if (result.replaced) {
       const choice = this.askReplace ? await this.askReplace(info) : 'mine';
       if (this.disposed) return;
       // Det kan ha kommet endringer mens spørsmålet sto åpent: flett på nytt fra det som gjelder nå.
-      result = choice === 'theirs' ? { doc: fresh.doc, lost: 0 } : merge3(this.saved, this.state.doc, fresh.doc);
+      result = choice === 'theirs' ? { doc: fresh.doc, lost: 0 } : merge3(this.saved, this.state.doc, fresh.doc, sent);
     }
     this.saved = fresh.doc;
     this.version = fresh.version;

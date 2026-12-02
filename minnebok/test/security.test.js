@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConfigError, loadConfig } from '../server/config.js';
@@ -72,6 +72,13 @@ test('IPv6 telles per /64-nett: én maskin kan ikke bytte seg rundt grensene per
   assert.equal(clientIp(request('GET', {}, '2001:db8::'), { trustProxy: 0 }), '2001:db8:0:0::/64');
   assert.equal(clientIp(request('GET', {}, '64:ff9b:1:2::192.0.2.1'), { trustProxy: 0 }), '64:ff9b:1:2::/64');
   assert.equal(clientIp(request('GET', {}, '1:2:3:4:5:6:192.0.2.1'), { trustProxy: 0 }), '1:2:3:4::/64');
+  // IPv4 i IPv6-drakt telles som IPv4-adressen, uansett skrivemåte – ellers delte alle
+  // slike klienter (og ::1) én grense.
+  for (const spelling of ['::ffff:192.0.2.1', '::FFFF:192.0.2.1', '0:0:0:0:0:ffff:192.0.2.1', '::ffff:c000:201', '64:ff9b::192.0.2.1', '64:FF9B::c000:0201']) {
+    assert.equal(clientIp(request('GET', {}, spelling), { trustProxy: 0 }), '192.0.2.1', spelling);
+    assert.equal(clientIp(request('GET', { 'x-forwarded-for': spelling }, '10.0.0.1'), { trustProxy: 1 }), '192.0.2.1', spelling);
+  }
+  assert.equal(clientIp(request('GET', {}, '64:ff9b::198.51.100.7'), { trustProxy: 0 }), '198.51.100.7');
   // IPv4 er som før.
   assert.equal(clientIp(request('GET', {}, '198.51.100.7'), { trustProxy: 0 }), '198.51.100.7');
 });
@@ -146,6 +153,20 @@ test('oppsett: en DATA_DIR som ikke kan brukes, gir en forståelig melding – i
   // En mappe som ikke finnes ennå, lages.
   const fresh = join(root, 'ny', 'data');
   assert.equal(loadConfig({ DATA_DIR: fresh }).dataDir, fresh);
+});
+
+test('oppsett: hemmeligheten lages én gang, og en tom eller avkortet hemmelighet godtas ikke', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'minnebok-secret-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const first = loadConfig({ DATA_DIR: root });
+  assert.ok(first.secret.length >= 32);
+  assert.equal(loadConfig({ DATA_DIR: root }).secret, first.secret, 'den samme etter en omstart');
+  assert.deepEqual(readdirSync(root).filter((name) => name.startsWith('secret')), ['secret'], 'ingen halvskrevne filer igjen');
+  // En full disk midt i skrivingen kunne etterlatt en tom fil. Den skal ikke brukes.
+  for (const content of ['', '\n', 'kort\n']) {
+    writeFileSync(join(root, 'secret'), content);
+    refuses({ DATA_DIR: root }, /Hemmeligheten i .+ er tom eller for kort\. Slett fila/);
+  }
 });
 
 test('oppsett: skrivefeil gir forståelige meldinger', () => {

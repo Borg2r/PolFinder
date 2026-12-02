@@ -113,17 +113,21 @@ function longestIncreasing(values) {
  *   2. Et nytt forslag for hele boka (nytt frø) erstatter alle sidene – det må den som
  *      ringer, ha spurt om først (se session.js).
  *   3. Sider jeg har slettet, slettes. Sider jeg har flyttet, legges rett etter siden som
- *      sto foran dem hos meg. Nye sider legges inn på samme måte og fylles (finnes de alt
- *      hos dem, fra en lagring av min egen, fylles de der de står).
+ *      sto foran dem hos meg. Nye sider legges inn på samme måte og fylles. Finnes en ny
+ *      side alt hos dem, kom en lagring av min egen fram selv om svaret ble borte (`sent`).
+ *      Da fylles den der den står – men bare der den fortsatt er slik jeg sendte den. Har
+ *      noen endret den siden, blir det de gjorde stående. Hadde jeg endret det samme
+ *      etter lagringen, telles min endring som tapt.
  *   4. Plasser jeg har endret, settes til min versjon. Har jeg byttet mal på en side, er
  *      min versjon av hele siden den som gjelder.
  * Alt annet – alt den andre har gjort – blir stående.
  *
+ * @param {object[]} [sent] dokumenter jeg har sendt uten å få svar – de kan ha kommet fram
  * @returns {{ doc: object, lost: number, replaced: boolean }}
  *   lost = mine endringer som ikke fant noe å lande på (siden er slettet hos dem, malen
  *   har ikke den plassen …).
  */
-export function merge3(base, mine, theirs) {
+export function merge3(base, mine, theirs, sent = []) {
   let doc = theirs;
   let lost = 0;
   const run = (op) => {
@@ -174,11 +178,35 @@ export function merge3(base, mine, theirs) {
     if (exists(page.id)) {
       // Ny for grunnlaget, men finnes alt hos dem: en lagring av min egen kom fram selv
       // om svaret ble borte (ID-ene lages tilfeldig, så ingen andre kan ha laget samme
-      // side). Siden er min – sett den til min versjon i stedet for å telle den som tapt.
-      if (doc.pages[pageIndex(doc, page.id)].template !== page.template) {
+      // side). Men andre kan ha endret siden etter at den kom fram. Bare det som fortsatt
+      // står slik jeg sendte det, settes til min versjon.
+      const here = doc.pages[pageIndex(doc, page.id)];
+      if (samePage(here, page)) return;
+      const versions = sent.map((sentDoc) => sentDoc.pages[pageIndex(sentDoc, page.id)]).filter(Boolean);
+      // Siden er slik jeg sendte den: alt som er annerledes hos dem, er gjort etter at den kom fram.
+      if (versions.length > 0 && versions.every((version) => samePage(version, page))) return;
+      if (here.template !== page.template) {
+        // Ny mal gir min versjon av hele siden – bare hvis ingen har rørt den siden.
+        if (!versions.some((version) => samePage(version, here))) {
+          lost += 1;
+          return;
+        }
         run({ type: 'setTemplate', pageId: page.id, template: page.template });
+        if (!fillPage(page, null)) lost += 1;
+        return;
       }
-      if (!fillPage(page, null)) lost += 1;
+      const sentAs = (version, slot, item, kind) =>
+        version.template === here.template &&
+        (kind === 'label' ? (version.items[slot]?.text ?? null) === (item?.text ?? null) : sameItem(version.items[slot] ?? null, item ?? null));
+      // Står plassen slik jeg sendte den, får den min versjon. Har jeg ikke endret den etter
+      // lagringen som kom fram, er det som står der, en annens nyere endring – den blir
+      // stående. Ellers har vi begge endret den: deres står, og min telles som tapt.
+      const decide = (slot, current, target, kind) => {
+        if (versions.some((version) => sentAs(version, slot, current, kind))) return 'write';
+        if (versions.length > 0 && versions.every((version) => sentAs(version, slot, target, kind))) return 'keep';
+        return 'lost';
+      };
+      if (!fillPage(page, null, decide)) lost += 1;
       return;
     }
     const after = predecessor(index, (p) => exists(p.id));
@@ -209,9 +237,11 @@ export function merge3(base, mine, theirs) {
 
   /**
    * Setter sidens plasser til min versjon: alle (old = null) eller bare dem jeg har
-   * endret siden grunnlaget. false når noe ikke lot seg sette.
+   * endret siden grunnlaget. `decide(slot, current, target, kind)`: 'write' (sett min),
+   * 'keep' (la deres stå) eller 'lost' (la deres stå, og si fra). false når noe ikke lot
+   * seg sette, eller ble 'lost'.
    */
-  function fillPage(page, old) {
+  function fillPage(page, old, decide = null) {
     const template = templateOf(page.template);
     let ok = true;
     page.items.forEach((target, slot) => {
@@ -225,6 +255,12 @@ export function merge3(base, mine, theirs) {
       }
       const current = here.items[slot];
       if (kind === 'label' ? current?.text === target?.text : sameItem(current, target)) return;
+      const verdict = decide ? decide(slot, current, target, kind) : 'write';
+      if (verdict === 'keep') return;
+      if (verdict === 'lost') {
+        ok = false;
+        return;
+      }
       for (const op of slotOps(page.id, slot, kind, current, target)) run(op);
       const now = doc.pages[pageIndex(doc, page.id)].items[slot];
       if (kind === 'label' ? now?.text !== target?.text : !sameItem(now, target)) ok = false;

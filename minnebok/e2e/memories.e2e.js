@@ -539,6 +539,15 @@ export default async function ({ check, startE2E }) {
     const discardEdit = per.page.getByRole('alertdialog', { name: 'Forkaste endringene?' });
     await discardEdit.waitFor();
     check('tilbake-knappen med noe skrevet i arket spør først, og blir på minnet', pathOf(per.page) === `/minne/${perEntry.id}`);
+    // Et trykk til på tilbake mens spørsmålet står: ingenting byttes under arket.
+    await per.page.goBack();
+    await per.page.waitForTimeout(300);
+    check(
+      'tilbake en gang til mens spørsmålet står, blir også på minnet',
+      pathOf(per.page) === `/minne/${perEntry.id}` && (await discardEdit.count()) === 1 && (await perSheet.count()) === 1 &&
+        (await per.page.locator('#app-shell').getAttribute('data-route')) === 'entry',
+      `${pathOf(per.page)} ${await per.page.locator('#app-shell').getAttribute('data-route')}`,
+    );
     await discardEdit.getByRole('button', { name: 'Fortsett å endre' }).click();
     check('teksten står igjen etter «Fortsett å endre»', (await perSheet.getByRole('textbox').first().inputValue()) === 'En lang omskriving');
 

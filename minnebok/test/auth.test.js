@@ -283,6 +283,8 @@ test('nødbremsen: en del av kvoten er holdt av, så de som har konto alltid kan
   const app = await start(t, { SIGNUP_MODE: 'open', OWNER_EMAILS: '', MAIL_DAILY_CAP: '10', TRUST_PROXY: '1' });
   app.login(KARI, 'Kari');
   app.login('ola@example.no', 'Ola');
+  // Med åpen registrering gjelder det kontoer som har noen dager på baken (neste test).
+  app.clock.advance(8 * DAY);
   const ask = (email, i) => from(app, `198.51.100.${i}`).post('/api/auth/request-code', { email });
   for (let i = 0; i < 8; i += 1) assert.equal((await ask(`ny${i}@example.no`, i)).status, 200);
   const refused = await ask('ny8@example.no', 8);
@@ -297,6 +299,66 @@ test('nødbremsen: en del av kvoten er holdt av, så de som har konto alltid kan
   app.clock.advance(2 * MINUTE);
   assert.equal((await ask(KARI, 11)).status, 503);
   assert.equal(app.sent.length, 10);
+});
+
+test('nødbremsen, åpen registrering: kontoer laget for anledningen kan ikke tømme det som er holdt av', async (t) => {
+  // 20 i døgnet: 16 for hvem som helst, 4 holdt av.
+  const app = await start(t, { SIGNUP_MODE: 'open', OWNER_EMAILS: '', MAIL_DAILY_CAP: '20', TRUST_PROXY: '1' });
+  app.login(KARI, 'Kari');
+  // En som lager seg to kontoer i dag og en for lenge siden.
+  app.login('gammel@example.no', 'Gammel');
+  app.clock.advance(8 * DAY);
+  app.login('fersk1@example.no', 'Fersk');
+  app.login('fersk2@example.no', 'Fersk');
+  let ip = 0;
+  const ask = (email) => from(app, `198.51.100.${(ip += 1)}`).post('/api/auth/request-code', { email });
+  for (let i = 0; i < 16; i += 1) assert.equal((await ask(`spam${i}@example.no`)).status, 200);
+
+  // Kontoer som er laget nylig, får ikke bruke det som er holdt av.
+  for (const email of ['fersk1@example.no', 'fersk2@example.no']) {
+    const res = await ask(email);
+    assert.equal(res.status, 503, email);
+    assert.equal(res.body.error.code, 'mail_unavailable');
+  }
+  // En eldre konto får to koder i døgnet fra det som er holdt av – ikke flere.
+  assert.equal((await ask('gammel@example.no')).status, 200);
+  app.clock.advance(2 * MINUTE);
+  assert.equal((await ask('gammel@example.no')).status, 200);
+  app.clock.advance(2 * MINUTE);
+  assert.equal((await ask('gammel@example.no')).status, 503);
+  assert.equal(app.sent.length, 18);
+  // Det som er igjen, er der fortsatt for Kari.
+  assert.equal((await ask(KARI)).status, 200);
+  assert.equal(app.sent.at(-1).to, KARI);
+});
+
+test('åpen registrering: nye kontoer lages bare i et visst tempo fra samme sted', async (t) => {
+  const app = await start(t, { SIGNUP_MODE: 'open', OWNER_EMAILS: '', TRUST_PROXY: '1' });
+  app.login(KARI, 'Kari');
+  const here = '203.0.113.7';
+  const signUp = async (email, ip = here) => {
+    const client = from(app, ip);
+    assert.equal((await client.post('/api/auth/request-code', { email })).status, 200);
+    return client.post('/api/auth/verify', { email, code: codeIn(app.sent.at(-1)) });
+  };
+  for (let i = 0; i < 10; i += 1) assert.equal((await signUp(`ny${i}@example.no`)).status, 200);
+
+  // Den ellevte får vite hvorfor – først etter riktig kode, så svaret ikke røper noe.
+  const client = from(app, here);
+  assert.equal((await client.post('/api/auth/request-code', { email: 'ny10@example.no' })).status, 200);
+  const code = codeIn(app.sent.at(-1));
+  const wrong = await client.post('/api/auth/verify', { email: 'ny10@example.no', code: code === '000000' ? '111111' : '000000' });
+  assert.equal(wrong.status, 400);
+  const blocked = await client.post('/api/auth/verify', { email: 'ny10@example.no', code });
+  assert.equal(blocked.status, 429);
+  assert.match(blocked.body.error.message, /for mange nye kontoer herfra/);
+  assert.equal(app.db.get("SELECT COUNT(*) AS n FROM users WHERE email = 'ny10@example.no'").n, 0);
+
+  // Den som alt har konto, logger inn som vanlig herfra. Og fra et annet sted går det bra,
+  // med den samme koden – avslaget brukte den ikke opp.
+  assert.equal((await signUp(KARI)).status, 200);
+  const elsewhere = await from(app, '198.51.100.1').post('/api/auth/verify', { email: 'ny10@example.no', code });
+  assert.deepEqual([elsewhere.status, elsewhere.body.isNew], [200, true]);
 });
 
 test('nødbremsen med lukket registrering røper ikke hvem som er med', async (t) => {

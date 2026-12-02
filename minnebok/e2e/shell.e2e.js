@@ -1,7 +1,95 @@
 // Skallet: appen starter uten feil, alle skjermer lar seg åpne, og navigasjonen virker
 // på mobil og PC.
 
+import { createServer, request as httpRequest } from 'node:http';
 import { DESKTOP, MOBILE } from './helpers.js';
+
+/**
+ * En mellomtjener foran testtjeneren. Med den kan testen late som det kommer en ny utgave
+ * av appen (sw.js får en annen BUILD), og la nettet svikte for utvalgte filer – uten å
+ * røre filene i web/.
+ *   control.build: ny utgave i sw.js (null: som tjeneren sender den)
+ *   control.fail(path): 'drop' (forbindelsen brytes), 'stall' (svaret kommer aldri),
+ *                       et statustall, eller null
+ */
+async function startProxy(target) {
+  const upstream = new URL(target);
+  const control = { build: null, fail: null };
+  const server = createServer((req, res) => {
+    const path = new URL(req.url, upstream).pathname;
+    const failure = control.fail?.(path) ?? null;
+    if (failure === 'drop') {
+      req.socket.destroy();
+      return;
+    }
+    if (failure === 'stall') return; // forbindelsen står åpen til mellomtjeneren stenges
+    if (typeof failure === 'number') {
+      res.writeHead(failure, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('Finnes ikke her.\n'.repeat(4000));
+      return;
+    }
+    const rewrite = path === '/sw.js' && control.build !== null;
+    const headers = { ...req.headers, host: upstream.host };
+    if (rewrite) delete headers['if-none-match'];
+    const forward = httpRequest({ hostname: upstream.hostname, port: upstream.port, method: req.method, path: req.url, headers }, (answer) => {
+      if (!rewrite) {
+        res.writeHead(answer.statusCode, answer.headers);
+        answer.pipe(res);
+        return;
+      }
+      const chunks = [];
+      answer.on('data', (chunk) => chunks.push(chunk));
+      answer.on('end', () => {
+        const body = Buffer.from(Buffer.concat(chunks).toString('utf8').replace(/const BUILD = '[^']*';/, `const BUILD = '${control.build}';`));
+        const { 'content-length': _length, etag: _etag, ...rest } = answer.headers;
+        res.writeHead(answer.statusCode, { ...rest, 'content-length': String(body.length) });
+        res.end(body);
+      });
+    });
+    forward.on('error', () => res.destroy());
+    req.pipe(forward);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    url: `http://127.0.0.1:${server.address().port}`,
+    control,
+    close: () => new Promise((resolve) => {
+      server.closeAllConnections();
+      server.close(resolve);
+    }),
+  };
+}
+
+/** Lagrene til tjenestearbeideren: navn → antall filer. */
+const cacheSizes = (page) =>
+  page.evaluate(async () => {
+    const sizes = {};
+    for (const name of await caches.keys()) sizes[name] = (await (await caches.open(name)).keys()).length;
+    return sizes;
+  });
+
+/**
+ * Ber nettleseren se etter en ny tjenestearbeider, og venter til den nye er tatt i bruk
+ * ('activated') eller avvist ('redundant').
+ */
+const updateWorker = (page) =>
+  page.evaluate(async () => {
+    const registration = await navigator.serviceWorker.getRegistration();
+    const found = new Promise((resolve) => registration.addEventListener('updatefound', () => resolve(registration.installing), { once: true }));
+    registration.update().catch(() => {});
+    const worker = await Promise.race([found, new Promise((resolve) => setTimeout(() => resolve(null), 10_000))]);
+    if (!worker) return 'ingen ny arbeider';
+    const done = () => worker.state === 'activated' || worker.state === 'redundant';
+    if (done()) return worker.state;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(`henger i «${worker.state}»`), 40_000);
+      worker.addEventListener('statechange', () => {
+        if (!done()) return;
+        clearTimeout(timer);
+        resolve(worker.state);
+      });
+    });
+  });
 
 export default async function ({ check, startE2E }) {
   const e2e = await startE2E();
@@ -65,6 +153,56 @@ export default async function ({ check, startE2E }) {
       .catch(() => false);
     check('appen starter uten nett etter første besøk', offlineRoute);
     await e2e.shot(fresh.page, 'shell-offline-start');
+
+    // ---------- En ny utgave av appen mens nettet svikter ----------
+    //
+    // En installasjon som ikke fikk med seg alle filene, skal aldri tas i bruk: da ville
+    // det gamle, komplette lageret blitt slettet, og appen ikke startet uten nett.
+    const proxy = await startProxy(e2e.url);
+    try {
+      const device = await e2e.newPage({ viewport: MOBILE, cookie: user.cookie });
+      await device.page.goto(`${proxy.url}/`, { waitUntil: 'networkidle' });
+      await device.page.waitForFunction(() => Boolean(navigator.serviceWorker.controller), null, { timeout: 15_000 });
+      const before = await cacheSizes(device.page);
+      const [oldCache] = Object.keys(before);
+      proxy.control.build = 'feedface0e2e0001';
+      const failures = [
+        ['forbindelsen brytes for skjermene', (path) => (path.startsWith('/js/views/') ? 'drop' : null)],
+        // Feilsvar som ikke leses, holder på forbindelsen. Da må installasjonen likevel bli ferdig.
+        ['tjeneren svarer 404 for skjermene og innleggingen', (path) => (/^\/js\/(views|capture)\//.test(path) ? 404 : null)],
+        // Et svar som aldri kommer, skal heller ikke la installasjonen henge for alltid.
+        ['svaret på én fil aldri kommer', (path) => (path === '/js/views/timeline.js' ? 'stall' : null)],
+      ];
+      for (const [label, fail] of failures) {
+        proxy.control.fail = fail;
+        const state = await updateWorker(device.page);
+        proxy.control.fail = null;
+        const after = await cacheSizes(device.page);
+        check(
+          `ny utgave mens ${label}: den nye arbeideren avvises, og det gamle lageret står helt`,
+          state === 'redundant' && JSON.stringify(after) === JSON.stringify(before),
+          `${state}; før ${JSON.stringify(before)}, etter ${JSON.stringify(after)}`,
+        );
+      }
+      await device.context.setOffline(true);
+      await device.page.goto(`${proxy.url}/`, { waitUntil: 'load' }).catch(() => {});
+      const offlineAfter = await device.page
+        .waitForSelector('#app-shell[data-route="timeline"] h1', { timeout: 10_000 })
+        .then(() => true)
+        .catch(() => false);
+      check('appen starter fortsatt uten nett etter de mislykte oppdateringene', offlineAfter);
+      await device.context.setOffline(false);
+
+      const retried = await updateWorker(device.page);
+      const fresh = await cacheSizes(device.page);
+      check(
+        'neste forsøk med nett tar i bruk den nye utgaven, med et komplett lager',
+        retried === 'activated' && Object.keys(fresh).join() === 'minnebok-feedface0e2e0001' && fresh['minnebok-feedface0e2e0001'] === before[oldCache],
+        `${retried}; ${JSON.stringify(fresh)} (før: ${JSON.stringify(before)})`,
+      );
+    } finally {
+      await proxy.close();
+    }
   } finally {
     await e2e.close();
   }

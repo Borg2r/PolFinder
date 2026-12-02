@@ -1,6 +1,6 @@
-// Invitasjoner til meg: en som alt har bruker og blir invitert til en annens minnebok
-// (åpen registrering), blir ikke med før de selv sier ja. Ellers kunne hvem som helst ha
-// lagt dem til i en minnebok de aldri har bedt om – og den kunne blitt den som åpnes.
+// Invitasjoner til meg: med åpen registrering blir ingen med i en annens minnebok før de
+// selv sier ja – heller ikke ved å logge inn. Ellers kunne hvem som helst ha lagt dem til
+// i en minnebok de aldri har bedt om – og den kunne blitt den som åpnes.
 //
 // Vises øverst på tidslinja for den som alt har en minnebok, og som eget steg i
 // velkomsten for den som ikke har noen.

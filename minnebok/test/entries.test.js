@@ -220,7 +220,7 @@ test('samme lagring to ganger gir ett minne: 201, så 200, og «sist endret» st
   );
 
   // En virkelig endring flytter «sist endret» – men aldri hvem som opprettet minnet og når.
-  const changed = await kari.put(`${base}/entries/${eid}`, { ...body, text: 'På stranda i Mandal' });
+  const changed = await kari.put(`${base}/entries/${eid}`, { ...body, text: 'På stranda i Mandal', baseUpdatedAt: first.body.entry.updatedAt });
   assert.equal(changed.status, 200);
   assert.deepEqual(changed.body.entry, {
     ...first.body.entry, text: 'På stranda i Mandal', updatedAt: iso(T0 + 2 * HOUR),
@@ -230,7 +230,9 @@ test('samme lagring to ganger gir ett minne: 201, så 200, og «sist endret» st
   assert.deepEqual(again.body, changed.body);
 
   // Rekkefølgen på bildene er innhold: byttes den, er minnet endret.
-  const swapped = await ola.put(`${base}/entries/${eid}`, { ...body, text: 'På stranda i Mandal', mediaIds: [m2, m1] });
+  const swapped = await ola.put(`${base}/entries/${eid}`, {
+    ...body, text: 'På stranda i Mandal', mediaIds: [m2, m1], baseUpdatedAt: changed.body.entry.updatedAt,
+  });
   assert.equal(swapped.status, 200);
   assert.deepEqual(swapped.body.entry.media.map((media) => media.id), [m2, m1]);
   assert.equal(swapped.body.entry.updatedAt, iso(T0 + 3 * HOUR));
@@ -244,7 +246,7 @@ test('lagring erstatter hele minnet: det som ikke sendes, er ikke lenger med', a
   const m3 = await uploadMedia(kari, base);
   const eid = newId();
   const url = `${base}/entries/${eid}`;
-  await kari.put(url, {
+  const created = await kari.put(url, {
     type: 'milestone', date: '2026-06-01', text: 'Syklet uten støttehjul', note: 'I gata', childIds: [emma.id, noah.id],
     mediaIds: [m1, m2, m3], favorite: true,
   });
@@ -253,6 +255,7 @@ test('lagring erstatter hele minnet: det som ikke sendes, er ikke lenger med', a
   // Ett bilde tas ut, ett barn tas ut, og de to bildene som blir igjen bytter plass.
   const trimmed = await kari.put(url, {
     type: 'milestone', date: '2026-06-02', text: 'Syklet uten støttehjul', childIds: [noah.id], mediaIds: [m3, m1],
+    baseUpdatedAt: created.body.entry.updatedAt,
   });
   assert.equal(trimmed.status, 200);
   assert.deepEqual(
@@ -268,8 +271,9 @@ test('lagring erstatter hele minnet: det som ikke sendes, er ikke lenger med', a
   assert.equal(app.db.get('SELECT COUNT(*) AS n FROM entry_children WHERE entry_id = ?', eid).n, 1);
 
   // Typen kan endres, og da gjelder reglene for den nye typen.
-  invalid(await kari.put(url, { type: 'photo', date: '2026-06-02' }), 'mediaIds');
-  const asQuote = await kari.put(url, { type: 'quote', date: '2026-06-02', text: 'Se, jeg sykler!' });
+  const basis = { baseUpdatedAt: trimmed.body.entry.updatedAt };
+  invalid(await kari.put(url, { type: 'photo', date: '2026-06-02', ...basis }), 'mediaIds');
+  const asQuote = await kari.put(url, { type: 'quote', date: '2026-06-02', text: 'Se, jeg sykler!', ...basis });
   assert.equal(asQuote.status, 200);
   assert.deepEqual([asQuote.body.entry.type, asQuote.body.entry.media, asQuote.body.entry.childIds], ['quote', [], []]);
   assert.equal(app.db.get('SELECT COUNT(*) AS n FROM media WHERE entry_id = ?', eid).n, 0);
@@ -409,7 +413,9 @@ test('lagring: felter klienten ikke bestemmer over, har ingen virkning', async (
 
   // Den som opprettet minnet, står der også etter at noen andre har endret det.
   app.clock.advance(MINUTE);
-  const edited = await kari.put(`${base}/entries/${eid}`, quote({ text: 'Hei igjen', createdBy: { id: kari.user.id } }));
+  const edited = await kari.put(`${base}/entries/${eid}`, quote({
+    text: 'Hei igjen', createdBy: { id: kari.user.id }, baseUpdatedAt: res.body.entry.updatedAt,
+  }));
   assert.deepEqual(edited.body.entry.createdBy, { id: ola.user.id, name: 'Ola' });
   assert.equal(edited.body.entry.createdAt, iso(T0));
   // Forsvinner brukeren, står minnet igjen uten navn.
@@ -504,8 +510,9 @@ test('lagring: bildene må være familiens egne, ferdig lastet opp og ikke brukt
   invalid(await photo([complete]), 'mediaIds');
   assert.equal((await kari.post(`${base}/entries/${first}/restore`)).status, 200);
   // Minnet kan lagres på nytt med sitt eget bilde, og gi det fra seg.
-  assert.equal((await photo([complete], first)).status, 200);
-  assert.equal((await kari.put(`${base}/entries/${first}`, quote())).status, 200);
+  const kept = await photo([complete], first);
+  assert.equal(kept.status, 200);
+  assert.equal((await kari.put(`${base}/entries/${first}`, quote({ baseUpdatedAt: kept.body.entry.updatedAt }))).status, 200);
   assert.equal(mediaRow(app, complete).entry_id, null);
   const second = newId();
   assert.equal((await photo([complete], second)).status, 201);
@@ -548,12 +555,16 @@ test('roller: alle medlemmer leser, bidragsytere og eiere lagrer, sletter og ang
   for (const client of [ola, kari]) {
     for (const path of reads) assert.equal((await client.get(path)).status, 200, path);
     const eid = newId();
-    assert.equal((await client.put(`${base}/entries/${eid}`, quote())).status, 201);
-    assert.equal((await client.put(`${base}/entries/${eid}`, quote({ text: 'Endret' }))).status, 200);
+    const created = await client.put(`${base}/entries/${eid}`, quote());
+    assert.equal(created.status, 201);
+    const basis = { baseUpdatedAt: created.body.entry.updatedAt };
+    assert.equal((await client.put(`${base}/entries/${eid}`, quote({ text: 'Endret', ...basis }))).status, 200);
     assert.equal((await client.del(`${base}/entries/${eid}`)).status, 204);
     assert.equal((await client.post(`${base}/entries/${eid}/restore`)).status, 200);
     // De kan også endre og slette hverandres minner.
-    assert.equal((await client.put(one, quote({ text: `Endret av ${client.user.name}` }))).status, 200);
+    const current = (await client.get(one)).body.entry;
+    const edit = quote({ text: `Endret av ${client.user.name}`, baseUpdatedAt: current.updatedAt });
+    assert.equal((await client.put(one, edit)).status, 200);
   }
   assert.equal((await ola.del(one)).status, 204);
   assert.equal(entryCount(app, family), 3);
@@ -888,21 +899,32 @@ test('sletting kan angres: minnet forsvinner fra alt, og kommer tilbake som det 
   refused(await kari.del(`${base}/entries/${newId()}`), 404, 'not_found');
 });
 
-test('en PUT som ikke sier hva den bygger på, erstatter minnet – også et slettet (eldre klienter)', async (t) => {
+test('en PUT som ikke sier hva den bygger på, overskriver aldri noe – og henter ikke tilbake et slettet minne', async (t) => {
   const { app, kari, ola, family, emma, base } = await household(t);
-  const entry = await save(ola, base, { text: 'Første versjon', childIds: [emma.id] });
+  const media = await uploadMedia(kari, base);
+  const fields = { type: 'photo', text: 'Første versjon', childIds: [emma.id], mediaIds: [media] };
+  const entry = await save(ola, base, fields);
   const one = `${base}/entries/${entry.id}`;
   app.clock.advance(HOUR);
+
+  // Samme innhold på nytt (svaret ble borte) går bra, og ingenting skrives.
+  const replay = await kari.put(one, quote(fields));
+  assert.deepEqual([replay.status, replay.body], [200, { entry }]);
+
+  // Noe annet uten å si hva det bygger på: 409 med minnet slik det er, som når noen andre
+  // har lagret i mellomtiden. Bildet blir værende i minnet.
+  const blind = refused(await kari.put(one, quote({ text: 'Overskrevet', mediaIds: [] })), 409, 'entry_conflict');
+  assert.deepEqual(blind.body.current, entry);
+  assert.equal(entryRow(app, entry.id).text, 'Første versjon');
+  assert.equal(mediaRow(app, media).entry_id, entry.id);
+
+  // Et slettet minne kommer ikke tilbake: bare «Angre» henter det fram.
   await ola.del(one);
   app.clock.advance(HOUR);
-
-  // Appen sender alltid createOnly eller baseUpdatedAt (testene under). Uten noen av dem
-  // er lagringen den gamle, ubetingede: minnet blir slik det sendes, og er ikke slettet.
-  const revived = await kari.put(one, quote({ text: 'Første versjon', childIds: [emma.id] }));
-  assert.equal(revived.status, 200);
-  assert.deepEqual(revived.body.entry, { ...entry, updatedAt: iso(T0 + 2 * HOUR) });
-  assert.equal(entryRow(app, entry.id).deleted_at, null);
-  assert.deepEqual(idsOf(await kari.get(`${base}/entries`)), [entry.id]);
+  refused(await kari.put(one, quote(fields)), 404, 'not_found');
+  refused(await kari.put(one, quote({ ...fields, text: 'Ny tekst' })), 404, 'not_found');
+  assert.notEqual(entryRow(app, entry.id).deleted_at, null);
+  assert.deepEqual(idsOf(await kari.get(`${base}/entries`)), []);
   assert.equal(entryCount(app, family), 1);
 });
 
@@ -1174,8 +1196,9 @@ test('en minnebok har plass til 100 000 minner – ikke uendelig mange', async (
   assert.equal(entryCount(app, family), MAX_ENTRIES_PER_FAMILY);
 
   // Det som finnes, kan fortsatt endres og gjenopplives, og andre familier merker ingenting.
-  assert.equal((await kari.put(`${base}/entries/${existing.id}`, quote({ text: 'Endret' }))).status, 200);
-  assert.equal((await kari.put(`${base}/entries/${last.id}`, quote({ text: 'Tilbake' }))).status, 200);
+  const edit = quote({ text: 'Endret', baseUpdatedAt: existing.updatedAt });
+  assert.equal((await kari.put(`${base}/entries/${existing.id}`, edit)).status, 200);
+  assert.equal((await kari.post(`${base}/entries/${last.id}/restore`)).status, 200);
   assert.equal((await per.put(`${otherBase}/entries/${newId()}`, quote())).status, 201);
   // Lista og tellingene svarer som normalt.
   assert.equal((await kari.get(`${base}/entries`)).body.entries.length, 60);

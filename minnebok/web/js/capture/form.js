@@ -16,7 +16,7 @@ import { toast } from '../components/overlays.js';
 import { Icon } from '../icons.js';
 import { cx } from '../lib/cx.js';
 import { getPref, setPref } from '../lib/prefs.js';
-import { html, useEffect, useMemo, useRef, useState } from '../lib/ui.js';
+import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from '../lib/ui.js';
 import { activeChildren, childById, useStore } from '../store.js';
 import { prepareImage } from './image.js';
 import { MILESTONE_GROUPS, milestoneGroupFor } from './milestones.js';
@@ -228,9 +228,11 @@ export function useEntryForm({ mode, familyId, type: initialType = 'quote', entr
   const working = photos.some((photo) => photo.status === 'working');
 
   // Datoen følger det første bildet som vet når det ble tatt – til brukeren velger selv.
+  // Før skjermen tegnes (layout-effekt): ellers ville bildet stå ferdig et øyeblikk med
+  // dagens dato i feltet, og den som rekker å lagre da, får feil dato.
   const firstPhotoDay =
     mode === 'create' && type === 'photo' ? (ready.map((photo) => photoDay(photo, today)).find(Boolean) ?? null) : null;
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (firstPhotoDay && !dateTouched) setDateState(firstPhotoDay);
   }, [firstPhotoDay, dateTouched]);
 

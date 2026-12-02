@@ -63,7 +63,7 @@ export function closeAllSheets({ keepDirty = false } = {}) {
   }
 }
 
-function ConfirmSheet({ title, text, confirmLabel = 'OK', cancelLabel = 'Avbryt', danger = false, close }) {
+function ConfirmSheet({ title, text, confirmLabel = 'OK', cancelLabel = 'Avbryt', danger = false, notNow = false, close }) {
   // Ved noe som ikke kan angres står fokus på «Avbryt»: et uheldig trykk på Enter
   // skal ikke slette noe.
   return html`
@@ -71,7 +71,7 @@ function ConfirmSheet({ title, text, confirmLabel = 'OK', cancelLabel = 'Avbryt'
       title=${title}
       size="sm"
       alert
-      onClose=${() => close(false)}
+      onClose=${() => close(notNow ? undefined : false)}
       footer=${html`
         <${Button} variant="ghost" data-autofocus=${danger ? 'true' : undefined} onClick=${() => close(false)}>${cancelLabel}<//>
         <${Button} variant=${danger ? 'danger' : 'primary'} data-autofocus=${danger ? undefined : 'true'} onClick=${() => close(true)}>
@@ -95,12 +95,24 @@ export function confirm(options) {
 }
 
 /**
+ * Som confirm(), men skiller et svar fra det å gå fra spørsmålet: true (confirmLabel),
+ * false (cancelLabel), eller undefined når arket bare ble lukket – Escape, trykk utenfor,
+ * krysset, tilbake-knappen eller et bytte av side. Til spørsmål der «ikke nå» ikke er det
+ * samme som «nei».
+ * @returns {Promise<boolean|undefined>}
+ */
+export function ask(options) {
+  return openSheet(ConfirmSheet, { ...options, notNow: true });
+}
+
+/**
  * En kort beskjed nederst på skjermen som går bort av seg selv.
  * @param {string} message
- * @param {{ action?: { label: string, onClick: Function }, tone?: 'neutral'|'ok'|'danger', duration?: number }} [options]
+ * @param {{ action?: { label: string, onClick: Function }, tone?: 'neutral'|'ok'|'danger', duration?: number, sticky?: boolean }} [options]
+ *   sticky: en advarsel brukeren må få lest – den blir stående når et ark åpnes (se quietToasts)
  * @returns {() => void} fjern beskjeden nå
  */
-export function toast(message, { action, tone = 'neutral', duration } = {}) {
+export function toast(message, { action, tone = 'neutral', duration, sticky = false } = {}) {
   const id = nextId++;
   const dismiss = () => {
     const item = toasts.find((entry) => entry.id === id);
@@ -110,7 +122,7 @@ export function toast(message, { action, tone = 'neutral', duration } = {}) {
     emit();
   };
   const timer = setTimeout(dismiss, duration ?? (action ? TOAST_WITH_ACTION_MS : TOAST_MS));
-  toasts = [...toasts, { id, message, action, tone, timer, dismiss }];
+  toasts = [...toasts, { id, message, action, tone, sticky, timer, dismiss }];
   // Blir det for mange, må den eldste vike.
   while (toasts.length > MAX_TOASTS) toasts[0].dismiss();
   emit();
@@ -119,10 +131,12 @@ export function toast(message, { action, tone = 'neutral', duration } = {}) {
 
 /**
  * Et ark åpnes: beskjeder om det forrige som ble gjort («Navnet er endret»), har sagt sitt
- * og skal ikke ligge over feltene i arket. Beskjeder med en knapp («Angre») får stå.
+ * og skal ikke ligge over feltene i arket. Beskjeder med en knapp («Angre») får stå, og
+ * advarsler som må leses (sticky) – den som skriver flere minner på rad, åpner neste ark
+ * med en gang.
  */
 export function quietToasts() {
-  for (const item of [...toasts]) if (!item.action) item.dismiss();
+  for (const item of [...toasts]) if (!item.action && !item.sticky) item.dismiss();
 }
 
 const TOAST_ICON = { ok: 'circle-check', danger: 'alert' };

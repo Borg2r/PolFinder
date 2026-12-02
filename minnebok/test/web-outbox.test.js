@@ -529,11 +529,48 @@ test('et lager som blir fullt underveis mister ikke minnet', async () => {
     },
   };
   const { outbox, api } = rig({ storage });
+  api.failures.push(NETWORK());
   const entry = quote({ type: 'photo', text: '' });
   await outbox.add({ familyId: FAMILY, userId: KARI, entry, media: [photo('m1'), photo('m2')] });
+  // Bildene som ikke fikk plass, ligger bare i minnet: brukeren må få vite det.
+  assert.equal(outbox.isVolatile(entry.id), true);
   await outbox.flush();
-  assert.deepEqual(api.calls.filter((call) => call.op === 'upload').map((call) => call.size), [10, 20, 30, 10, 20, 30]);
+  await outbox.kick();
+  assert.deepEqual(api.calls.filter((call) => call.op === 'upload').map((call) => call.size).slice(-6), [10, 20, 30, 10, 20, 30]);
   assert.ok(api.entries.has(entry.id));
+});
+
+test('én bildestørrelse som ikke fikk plass i lageret, gjør at brukeren varsles – før appen lukkes', async () => {
+  const inner = createMemoryStorage();
+  const storage = {
+    ...inner,
+    async putBlob(key, buffer) {
+      if (key.endsWith('/full')) throw new Error('QuotaExceededError');
+      return inner.putBlob(key, buffer);
+    },
+  };
+  const { outbox, api } = rig({ storage });
+  api.decide = () => NETWORK();
+  const entry = quote({ type: 'photo', text: '' });
+  await outbox.add({ familyId: FAMILY, userId: KARI, entry, media: [photo('m1')] });
+  // Posten om minnet fikk plass, det største bildet ikke.
+  assert.ok(inner.items.has(entry.id));
+  assert.equal(inner.blobs.has('m1/full'), false);
+  assert.equal(outbox.isVolatile(entry.id), true, 'brukeren får beskjed om å holde appen åpen');
+
+  // Et minne uten bilder, eller med alle bildene på plass, tåler en omlasting.
+  const text = quote();
+  await outbox.add({ familyId: FAMILY, userId: KARI, entry: text });
+  assert.equal(outbox.isVolatile(text.id), false);
+
+  // Ble appen lukket likevel, står minnet med en forklaring – ikke som sendt.
+  const reopened = rig({ storage, api }).outbox;
+  await reopened.kick();
+  api.decide = null;
+  await reopened.kick();
+  const failed = reopened.list().find((item) => item.id === entry.id);
+  assert.equal(failed?.status, 'failed');
+  assert.match(failed.error, /Bildet ble borte/);
 });
 
 test('et bilde som er borte fra lageret gir en forklaring i stedet for evige forsøk', async () => {

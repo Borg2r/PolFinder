@@ -10,6 +10,12 @@
 // Lista over filer finnes ved å følge lenkene: index.html → CSS, skrifter og main.js →
 // alt main.js importerer, og så videre. Da trenger ingen å holde en liste ved like.
 //
+// Alt eller ingenting: svikter én eneste fil under installasjonen (nettet faller ut i en
+// tunnel, tjeneren svarer 502 midt i en oppdatering), blir den nye arbeideren aldri tatt
+// i bruk. Den gamle og dens komplette lager blir stående, og nettleseren prøver igjen
+// neste gang appen åpnes. Ellers ville en halvferdig installasjon slettet det gamle
+// lageret – og appen ikke lenger startet uten nett.
+//
 // Én versjon per sidevisning. En side som er lastet fra lageret, får resten av filene
 // fra lageret også; en side fra nettet får dem fra nettet (og lageret bare når nettet
 // svikter). Ellers kan en ny utgave av main.js møte en gammel store.js etter en
@@ -28,16 +34,14 @@ const ROOTS = ['/', '/manifest.webmanifest'];
 const APP_FILE = /\.(?:js|css|woff2|svg|png|ico|webmanifest)$/;
 /** Hvor mange filer som hentes samtidig når appen lagres. */
 const PARALLEL = 6;
-/** Så ofte appen lagres på nytt i bakgrunnen (se refreshInBackground), og når. */
-const REFRESH_EVERY_MS = 24 * 60 * 60 * 1000;
-const REFRESH_AFTER_MS = 10_000;
-/** Når appen sist ble lagret – en liten oppføring i lageret som appen selv aldri ber om. */
-const STAMP = '/__minnebok-lagret';
+/**
+ * Så lenge får én fil bruke når appen lagres. En forespørsel som henger, skal ikke holde
+ * installasjonen åpen for alltid: da gir vi opp, og nettleseren prøver igjen senere.
+ */
+const FETCH_TIMEOUT_MS = 20_000;
 
 /** Sider (klienter) som ble vist fra lageret: filene deres skal også komme derfra. */
 const fromCache = new Set();
-/** Appen er lagret på nytt i denne levetiden til arbeideren (se refreshInBackground). */
-let refreshed = false;
 
 // ---------- Lagre hele appen ----------
 
@@ -72,20 +76,22 @@ function references(text, path, type) {
 
 /**
  * Henter appens filer fra nettet og legger dem i `cache`, ved å følge lenkene fra
- * index.html. En fil som ikke kan hentes, hoppes over: resten skal likevel lagres.
+ * index.html. Kaster hvis én eneste fil ikke kan hentes: et lager som mangler noe, skal
+ * aldri tas i bruk (se øverst).
  */
 async function storeApp(cache) {
   const seen = new Set();
   const queue = [...ROOTS];
   const visit = async (path) => {
-    let response;
-    try {
-      // no-cache: spør tjeneren (med ETag), så det som lagres er den gjeldende utgaven.
-      response = await fetch(path, { cache: 'no-cache' });
-    } catch {
-      return;
+    // no-cache: spør tjeneren (med ETag), så det som lagres er den gjeldende utgaven.
+    // Tidsgrensa gjelder hele svaret, også mens innholdet leses.
+    const response = await fetch(path, { cache: 'no-cache', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    if (!response.ok || response.type !== 'basic') {
+      // Svaret leses ikke, men må lukkes. Ellers holder det på forbindelsen, og etter noen
+      // få slike står resten av hentingene i kø for alltid.
+      if (response.body) await response.body.cancel().catch(() => {});
+      throw new Error(`Fikk ikke lagret ${path}: ${response.status}`);
     }
-    if (!response.ok || response.type !== 'basic') return;
     const type = response.headers.get('content-type') ?? '';
     const readable = /html|css|javascript|manifest|json/.test(type);
     const text = readable ? await response.clone().text() : '';
@@ -102,38 +108,31 @@ async function storeApp(cache) {
       seen.add(path);
       batch.push(visit(path));
     }
-    await Promise.all(batch);
+    // Hele puljen får bli ferdig før en feil sendes videre, så ingen fil legges i lageret
+    // etter at det er slettet (se «install»).
+    const failed = (await Promise.allSettled(batch)).find((result) => result.status === 'rejected');
+    if (failed) throw failed.reason;
   }
-  await cache.put(STAMP, new Response(String(Date.now())));
 }
 
-/**
- * Lagrer appen på nytt etter en vanlig oppstart fra nettet – høyst én gang i døgnet, og
- * først når oppstarten har fått nettet for seg selv. Filer som bare hentes ved behov
- * (bokredigereren), er da også ferske neste gang de trengs uten nett – ikke en eldre
- * utgave som ikke passer med resten.
- */
-function refreshInBackground(event) {
-  if (refreshed) return;
-  refreshed = true;
-  const run = async () => {
-    const cache = await caches.open(CACHE);
-    const stamp = await cache.match(STAMP);
-    const storedAt = stamp ? Number(await stamp.text()) || 0 : 0;
-    if (Date.now() - storedAt < REFRESH_EVERY_MS) return;
-    await new Promise((resolve) => setTimeout(resolve, REFRESH_AFTER_MS));
-    await storeApp(cache);
-  };
-  event.waitUntil(run().catch(() => {}));
-}
-
+// Lageret er komplett før arbeideren tar over, og hver utgave har sitt eget. Filene endrer
+// seg ikke innenfor en utgave, så det trengs ingen lagring på nytt senere: en ny utgave
+// kommer med en ny arbeider.
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
       .then(storeApp)
-      .catch(() => {})
-      .then(() => self.skipWaiting()),
+      .then(
+        () => self.skipWaiting(),
+        async (error) => {
+          // Installasjonen avvises: arbeideren blir aldri tatt i bruk, og det halvfulle
+          // lageret ryddes bort. (Uten utgave fra tjeneren deler alle arbeidere navnet
+          // «minnebok-dev», og da kan lageret være det den gamle arbeideren bruker.)
+          if (BUILD !== 'dev') await caches.delete(CACHE);
+          throw error;
+        },
+      ),
   );
 });
 
@@ -184,7 +183,6 @@ async function respondToPage(event) {
     network.then(
       (response) => {
         if (response.status >= 500) return answer(cached, true);
-        if (!answered && usable(response) && isHtml(response)) refreshInBackground(event);
         return answer(response, false);
       },
       () => answer(cached, true),

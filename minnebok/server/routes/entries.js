@@ -11,8 +11,12 @@
 //                           siden (endret eller slettet av en annen), blir stående.
 //   baseUpdatedAt: «…»    – en endring av minnet slik det så ut da. Har noen andre lagret
 //                           noe annet i mellomtiden, svarer vi 409 med minnet slik det er nå.
-// Stjernen settes med PATCH og rører ikke resten. En PUT uten noen av delene erstatter
-// minnet uten å spørre, slik den alltid har gjort.
+//   ingen av delene        – bygger på ingenting: et nytt minne lagres, og samme minne
+//                           sendt på nytt gir 200. Et minne som finnes med annet innhold,
+//                           gir 409 som over, og et slettet gir 404. En PUT erstatter
+//                           aldri et minne uten å si hvilken versjon den bygger på, og
+//                           henter aldri tilbake et slettet minne (det gjør bare «Angre»).
+// Stjernen settes med PATCH og rører ikke resten.
 
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { addDays, isIsoDate } from '../../shared/dates.js';
@@ -388,7 +392,9 @@ export default function register(router, services) {
       );
       if (createOnly && current) return current.deleted_at === null ? 'kept' : 'gone';
       // En endring av et minne som er slettet i mellomtiden, skal ikke hente det tilbake.
-      if (baseUpdatedAt !== null && (!current || current.deleted_at !== null)) {
+      // Det gjelder også en PUT som ikke sier hva den bygger på.
+      const deleted = Boolean(current) && current.deleted_at !== null;
+      if (deleted || (baseUpdatedAt !== null && !current)) {
         throw notFound('Minnet finnes ikke lenger. Noen kan ha slettet det.');
       }
       const input = { ...requested, childIds: knownChildren(fid, requested.childIds) };
@@ -446,14 +452,14 @@ export default function register(router, services) {
       if (unchanged) return 'saved';
       // Noen andre har lagret siden denne versjonen ble hentet. Det de gjorde, skal ikke
       // forsvinne i det stille: appen får minnet slik det er nå, og fletter inn eller spør.
-      if (baseUpdatedAt !== null && iso(current.updated_at) !== baseUpdatedAt) {
+      // Sier lagringen ikke hva den bygger på, kan den ikke ha sett det som er lagret.
+      if (baseUpdatedAt === null || iso(current.updated_at) !== baseUpdatedAt) {
         throw conflict('Noen andre har endret minnet mens du skrev.', 'entry_conflict', { current: findEntry(fid, eid) });
       }
 
-      // Hvem som opprettet minnet og når, endres aldri. Et slettet minne som lagres på
-      // nytt uten å si hva det bygger på, er ikke slettet lenger.
+      // Hvem som opprettet minnet og når, endres aldri. Minnet er ikke slettet her (se over).
       db.run(
-        `UPDATE entries SET type = ?, date = ?, text = ?, note = ?, favorite = ?, updated_at = ?, deleted_at = NULL
+        `UPDATE entries SET type = ?, date = ?, text = ?, note = ?, favorite = ?, updated_at = ?
           WHERE id = ? AND family_id = ?`,
         input.type,
         input.date,

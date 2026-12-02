@@ -77,6 +77,7 @@ export default async function ({ check, startE2E }) {
 
     let book = await server();
     const doc0 = book.doc;
+    const version0 = book.version;
     /** Gå til en side gjennom sideoversikten. */
     const goToPage = async (p, id) => {
       await p.locator('.ed-counter').click();
@@ -151,7 +152,10 @@ export default async function ({ check, startE2E }) {
 
     await page.getByRole('button', { name: 'Vis', exact: true }).click();
     const metaBefore = (await current.locator('.mb-slot[data-slot="0"] .mb-meta').textContent().catch(() => '')) ?? '';
-    await page.getByRole('switch', { name: 'Dato' }).uncheck({ force: true });
+    // Bryteren er en skjult avkrysningsboks bak et synlig spor. Trykk på det synlige: da
+    // venter Playwright til panelet har glidd på plass. (Med force på selve boksen ble det
+    // trykket der boksen var midt i animasjonen – og noen ganger traff trykket noe annet.)
+    await page.locator('.ed-show .ed-switch', { hasText: 'Dato' }).click();
     await settle(page);
     const metaAfter = (await current.locator('.mb-slot[data-slot="0"] .mb-meta').count()) ? await current.locator('.mb-slot[data-slot="0"] .mb-meta').textContent() : '';
     check('«Vis»: datoen kan slås av for ett bilde', /\d+\. \p{L}+/u.test(metaBefore) && !/\d+\. \p{L}+/u.test(metaAfter), `${metaBefore} → ${metaAfter}`);
@@ -361,6 +365,37 @@ export default async function ({ check, startE2E }) {
     );
     await e2e.shot(page, 'editor-mobile-conflict');
 
+    // ---------- En gammel kopi som ikke ble lagret: spørsmålet står til det er besvart ----------
+
+    // Kari endret tittelen for over et døgn siden, men det kom aldri fram. Ola har lagret siden.
+    const copyKey = `minnebok:book:${bookId}:pending:${kari.user.user.id}`;
+    const question = page.getByRole('alertdialog', { name: 'Hente fram endringer som ikke ble lagret?' });
+    const leftOnDevice = () => page.evaluate((id) => Object.keys(localStorage).filter((key) => key.startsWith(`minnebok:book:${id}:`)), bookId);
+    await e2e.open(page, '/boker');
+    await page.evaluate(
+      ([key, copy]) => localStorage.setItem(key, JSON.stringify(copy)),
+      [copyKey, { baseVersion: version0, base: doc0, mine: { ...doc0, title: 'Glemt tittel' }, at: Date.now() - 25 * 60 * 60 * 1000, userId: kari.user.user.id }],
+    );
+    await e2e.open(page, `/bok/${bookId}`);
+    await question.waitFor({ timeout: 10_000 });
+    await page.keyboard.press('Escape');
+    await question.waitFor({ state: 'detached' });
+    await e2e.open(page, '/boker');
+    await e2e.open(page, `/bok/${bookId}`);
+    const askedAgain = await question.waitFor({ timeout: 10_000 }).then(() => true, () => false);
+    check('lukkes spørsmålet uten svar, ligger kopien der og spørsmålet kommer igjen', askedAgain, (await leftOnDevice()).join());
+    await question.getByRole('button', { name: 'Behold boka slik den er' }).click();
+    await question.waitFor({ state: 'detached' });
+    await e2e.open(page, '/boker');
+    await e2e.open(page, `/bok/${bookId}`);
+    await current.locator('.mb-frame').waitFor();
+    await settle(page, 500);
+    check(
+      '«Behold boka slik den er» glemmer kopien, og boka er urørt',
+      (await question.count()) === 0 && (await leftOnDevice()).length === 0 && (await server()).doc.title === 'Sommerboka',
+      (await leftOnDevice()).join(),
+    );
+
     // ---------- Et minne som har fått dato i et annet år ----------
 
     const lastInner = book.doc.pages.length - 1;
@@ -376,6 +411,7 @@ export default async function ({ check, startE2E }) {
       childIds: movedEntry.childIds,
       mediaIds: movedEntry.media.map((media) => media.id),
       favorite: movedEntry.favorite,
+      baseUpdatedAt: movedEntry.updatedAt,
     });
     await page.reload({ waitUntil: 'networkidle' });
     await page.locator('.ed-top').waitFor();

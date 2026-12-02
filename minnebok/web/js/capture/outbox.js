@@ -109,8 +109,13 @@ function resilient(primary) {
     return memory[name](...args);
   };
   return {
-    /** Sant når noe ligger bare i minnet og vil forsvinne om siden lastes på nytt. */
-    isVolatile: (id) => memory.items.has(id),
+    /**
+     * Sant når noe ligger bare i minnet og vil forsvinne om siden lastes på nytt: selve
+     * minnet, eller en av bildestørrelsene (`keys`). Hver skriving prøver det egentlige
+     * lageret for seg, så et fullt lager kan ta imot den lille posten om minnet, men ikke
+     * det største bildet. Da ville minnet stått der etter en omlasting – uten bildet.
+     */
+    isVolatile: (id, keys = []) => memory.items.has(id) || keys.some((key) => memory.blobs.has(key)),
     /**
      * Alt som ligger lagret. `complete` er false når det egentlige lageret ikke kunne
      * leses: da vet vi ikke hva som mangler der, bare hva som finnes i minnet.
@@ -600,7 +605,11 @@ export function createOutbox({
     /** Venter køen på at brukeren logger inn? */
     isPaused: () => paused,
     /** Ligger minnet bare i minnet (IndexedDB sviktet)? Da tåler det ikke at siden lastes på nytt. */
-    isVolatile: (id) => store.isVolatile(id),
+    isVolatile: (id) => {
+      const item = items.get(id);
+      const keys = item ? item.media.flatMap((media) => VARIANTS.map((variant) => blobKey(media.id, variant))) : [];
+      return store.isVolatile(id, keys);
+    },
     /** @returns {() => void} meld av */
     subscribe(listener) {
       listeners.add(listener);

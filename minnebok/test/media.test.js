@@ -716,8 +716,9 @@ test('rydding: bilder som er tatt ut av bruk, slettes et døgn etter – rader o
   assert.equal((await kari.patch(`${base}/children/${emma.id}`, { avatarMediaId: oldAvatar })).status, 200);
   assert.equal((await kari.patch(`${base}/children/${emma.id}`, { avatarMediaId: avatar })).status, 200);
   const eid = newId();
-  await kari.put(`${base}/entries/${eid}`, { type: 'photo', date: '2026-06-01', mediaIds: [attached, removed] });
-  await kari.put(`${base}/entries/${eid}`, { type: 'photo', date: '2026-06-01', mediaIds: [attached] });
+  const both = await kari.put(`${base}/entries/${eid}`, { type: 'photo', date: '2026-06-01', mediaIds: [attached, removed] });
+  const baseUpdatedAt = both.body.entry.updatedAt;
+  assert.equal((await kari.put(`${base}/entries/${eid}`, { type: 'photo', date: '2026-06-01', mediaIds: [attached], baseUpdatedAt })).status, 200);
   const trashedEntry = newId();
   await kari.put(`${base}/entries/${trashedEntry}`, { type: 'photo', date: '2026-06-01', mediaIds: [trashed] });
   await kari.del(`${base}/entries/${trashedEntry}`);

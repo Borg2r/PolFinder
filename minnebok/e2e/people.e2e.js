@@ -144,12 +144,22 @@ export default async function ({ check, startE2E }) {
     await settle(page);
     await e2e.shot(page, 'people-family-mobile', { fullPage: true });
 
-    // Den inviterte logger inn på sin egen enhet – og er med, uten å bli bedt om å lage en minnebok.
+    // Den inviterte logger inn på sin egen enhet. Med åpen registrering blir ingen med av å
+    // logge inn: velkomsten spør først. Etter «Bli med» er hun med, uten å bli bedt om å
+    // lage en minnebok.
     const bestemor = await e2e.newPage();
     await e2e.open(bestemor.page, '/logg-inn');
     const bestemorCode = await requestCode(bestemor.page, 'bestemor@example.no');
     await bestemor.page.getByLabel('Engangskode').fill(bestemorCode);
     await bestemor.page.waitForURL('**/velkommen');
+    await bestemor.page.getByRole('heading', { name: 'Du er invitert til Familien Hansen' }).waitFor();
+    const bestemorAsked = await getJson(bestemor.page, '/api/me');
+    check(
+      'innloggingen alene gjør henne ikke til medlem: invitasjonen venter på et ja',
+      bestemorAsked.families.length === 0 && bestemorAsked.invites.length === 1 &&
+        (await bestemor.page.getByRole('button', { name: 'Nei takk' }).count()) === 1,
+    );
+    await bestemor.page.getByRole('button', { name: 'Bli med' }).click();
     await bestemor.page.getByRole('heading', { name: 'Velkommen til Familien Hansen' }).waitFor();
     check('den inviterte blir bare spurt om navnet', (await bestemor.page.getByLabel('Navn på minneboka').count()) === 0 && (await bestemor.page.locator('.welcome-step').count()) === 0);
     await e2e.shot(bestemor.page, 'people-welcome-invited');
@@ -220,6 +230,24 @@ export default async function ({ check, startE2E }) {
       'en som alt har bruker, er invitert – ikke lagt til',
       naboBefore.families.length === 1 && naboBefore.invites.length === 1 && naboBefore.invites[0].family.name === 'Familien Hansen',
     );
+    // Logger han inn med kode på en ny enhet, er han fortsatt ikke med. Appen åpner hans
+    // egen minnebok (ikke «Familien Hansen», som kommer først i alfabetet), og spør.
+    const naboNew = await e2e.newPage();
+    await e2e.open(naboNew.page, '/logg-inn');
+    const naboCode = await requestCode(naboNew.page, 'nabo@example.no');
+    await naboNew.page.getByLabel('Engangskode').fill(naboCode);
+    await naboNew.page.waitForURL((url) => url.pathname === '/');
+    await naboNew.page.getByRole('region', { name: 'Invitasjoner' }).getByText('Bli med i Familien Hansen?').waitFor();
+    const naboNewState = await naboNew.page.evaluate(async () => {
+      const { store } = await import('/js/store.js');
+      return { familyId: store.get().familyId, families: store.get().families.map((item) => item.name) };
+    });
+    check(
+      'ny innlogging med kode: ikke med, egen minnebok åpen, og spørsmålet står der',
+      naboNewState.families.join() === 'Familien Nabo' && naboNewState.familyId === naboBefore.families[0].id &&
+        (await nabo.user.get(`/api/families/${family.id}`)).status === 404,
+    );
+    await naboNew.context.close();
     await e2e.open(nabo.page, '/');
     const offer = nabo.page.getByRole('region', { name: 'Invitasjoner' });
     await offer.getByText('Bli med i Familien Hansen?').waitFor();
@@ -474,14 +502,32 @@ export default async function ({ check, startE2E }) {
     await bestemor.page.waitForURL('**/logg-inn');
     check('«Logg ut» ender på innloggingen, og kjeksen virker ikke lenger', (await getJson(bestemor.page, '/api/me')).status === 401);
 
+    // En lenke med tabulator i ?neste= peker ut av appen når nettleseren har tolket den
+    // («/<tab>/example.org» blir «//example.org»). Innloggingen skal ende i appen.
+    e2e.app.clock.advance(2 * 60_000);
+    await e2e.open(bestemor.page, '/logg-inn?neste=%2F%09%2Fexample.org%2F');
+    const againCode = await requestCode(bestemor.page, 'bestemor@example.no');
+    await bestemor.page.getByLabel('Engangskode').fill(againCode);
+    const landed = await bestemor.page
+      .locator('#app-shell[data-route="timeline"]')
+      .waitFor({ timeout: 10_000 })
+      .then(() => true, () => false);
+    check('?neste= som peker ut av appen, ender på tidslinja', landed && pathOf(bestemor.page) === '/', pathOf(bestemor.page));
+
     await e2e.open(page, '/meg');
     await page.getByRole('button', { name: 'Logg ut alle enheter' }).click();
     const confirmSheet = page.getByRole('alertdialog', { name: 'Logge ut alle enheter?' });
     await confirmSheet.getByRole('button', { name: 'Logg ut alle' }).click();
     await page.waitForURL('**/logg-inn');
+    // Den andre enheten oppdager at innloggingen er borte, og logger ut her også – så
+    // tjeneren ber nettleseren tømme mellomlageret for familiens bilder.
+    const clearedThere = kariDesktop.page
+      .waitForResponse((response) => response.url().endsWith('/api/auth/logout') && response.request().method() === 'POST', { timeout: 10_000 })
+      .then(async (response) => (await response.allHeaders())['clear-site-data'] === '"cache"', () => false);
     await e2e.open(kariDesktop.page, '/meg');
     await kariDesktop.page.waitForURL('**/logg-inn');
     check('«Logg ut alle enheter» logger også ut de andre enhetene', pathOf(kariDesktop.page) === '/logg-inn');
+    check('og den andre enheten blir bedt om å tømme mellomlageret', await clearedThere);
 
     // Innloggingen i stort format og i mørk drakt.
     await e2e.shot(kariDesktop.page, 'people-login-desktop');

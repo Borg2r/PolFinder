@@ -29,12 +29,25 @@ export function pathAfterLogin(state, next = null) {
   return safeNext(next) ?? '/';
 }
 
-/** Bare adresser i appen selv – aldri en lenke ut (//annen.no) eller tilbake til innloggingen. */
+/**
+ * Bare adresser i appen selv – aldri en lenke ut (//annen.no) eller tilbake til innloggingen.
+ * Adressen tolkes slik nettleseren gjør det: den fjerner tabulator og linjeskift, så
+ * «/<tab>/annen.no» blir «//annen.no». Svaret er stien slik nettleseren leser den.
+ */
 export function safeNext(value) {
   if (typeof value !== 'string' || value.length > 500) return null;
   if (!value.startsWith('/') || value.startsWith('//') || value.includes('\\')) return null;
-  if (value === '/logg-inn' || value.startsWith('/logg-inn?') || value.startsWith('/logg-inn/')) return null;
-  return value;
+  if (/[\u0000-\u001f\u007f]/.test(value)) return null;
+  const here = 'http://minnebok.invalid';
+  let url;
+  try {
+    url = new URL(value, here);
+  } catch {
+    return null;
+  }
+  if (url.origin !== here) return null;
+  if (url.pathname === '/logg-inn' || url.pathname.startsWith('/logg-inn/')) return null;
+  return `${url.pathname}${url.search}${url.hash}`;
 }
 
 /**
