@@ -6,6 +6,14 @@ import { createServer } from 'node:http';
 import { createApp } from './app.js';
 import { ConfigError, loadConfig } from './config.js';
 
+// .env leses her og ikke med --env-file-if-exists: Nodes klokke-modus (npm run dev) krasjer
+// når fila det får beskjed om, ikke finnes. Variabler som alt er satt, vinner over fila.
+try {
+  process.loadEnvFile('.env');
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
+
 let config;
 let app;
 try {
