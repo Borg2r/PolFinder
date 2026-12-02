@@ -100,6 +100,11 @@ function loadSecret(env, dataDir, inMemory) {
   }
 }
 
+/** DATA_DIR slik tjeneren tolker den: «:memory:» (bare i tester) eller en hel sti. */
+export function dataDirOf(env) {
+  return env.DATA_DIR === ':memory:' ? ':memory:' : resolve(env.DATA_DIR || 'data');
+}
+
 /**
  * @param {Record<string, string|undefined>} env
  * @returns {object} ferdig kontrollert oppsett
@@ -109,17 +114,31 @@ export function loadConfig(env = process.env) {
   const port = integer(env, 'PORT', 8787, { max: 65535 });
   const host = env.HOST || (production ? '0.0.0.0' : '127.0.0.1');
 
+  // På Fly.io har appen alltid adressen https://<appnavn>.fly.dev, og Fly oppgir appnavnet
+  // i FLY_APP_NAME. Da trengs PUBLIC_URL først når du tar i bruk et eget domene.
+  let rawPublicUrl = env.PUBLIC_URL;
+  let originFrom = rawPublicUrl ? 'PUBLIC_URL' : null;
+  if (production && !rawPublicUrl && env.FLY_APP_NAME) {
+    // Fly tillater bare små bokstaver, tall og bindestrek. Noe annet her er ikke et appnavn,
+    // og skal ikke bli en del av adressen i e-postene.
+    if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(env.FLY_APP_NAME)) {
+      throw new ConfigError(`FLY_APP_NAME ser ikke ut som et appnavn fra Fly (fikk «${env.FLY_APP_NAME}»). Sett PUBLIC_URL.`);
+    }
+    rawPublicUrl = `https://${env.FLY_APP_NAME}.fly.dev`;
+    originFrom = 'FLY_APP_NAME';
+  }
+
   // Uten PUBLIC_URL ville e-postene lenke til localhost, kjeksen mistet Secure, og eldre
   // nettlesere som bare sender Origin, ville fått alle endringer avvist. Det skal ikke skje
   // fordi en linje falt ut av .env.
-  if (production && !env.PUBLIC_URL) {
+  if (production && !rawPublicUrl) {
     throw new ConfigError('PUBLIC_URL må settes i produksjon, til adressen familien bruker (f.eks. https://minnebok.example.no).');
   }
   let publicUrl;
   try {
-    publicUrl = new URL(env.PUBLIC_URL || `http://localhost:${port}`);
+    publicUrl = new URL(rawPublicUrl || `http://localhost:${port}`);
   } catch {
-    throw new ConfigError(`PUBLIC_URL er ikke en gyldig adresse (fikk «${env.PUBLIC_URL}»).`);
+    throw new ConfigError(`PUBLIC_URL er ikke en gyldig adresse (fikk «${rawPublicUrl}»).`);
   }
   if (!['http:', 'https:'].includes(publicUrl.protocol)) throw new ConfigError('PUBLIC_URL må begynne med http:// eller https://.');
   if (publicUrl.pathname !== '/' || publicUrl.search || publicUrl.hash) {
@@ -130,8 +149,8 @@ export function loadConfig(env = process.env) {
     throw new ConfigError('PUBLIC_URL må være https i produksjon: innlogging og bilder skal ikke gå ukryptert.');
   }
 
-  const inMemory = env.DATA_DIR === ':memory:';
-  const dataDir = inMemory ? ':memory:' : resolve(env.DATA_DIR || 'data');
+  const dataDir = dataDirOf(env);
+  const inMemory = dataDir === ':memory:';
   if (!inMemory) prepareDataDir(dataDir);
 
   const mailProvider = choice(env, 'MAIL_PROVIDER', ['console', 'smtp', 'resend'], 'console');
@@ -151,6 +170,8 @@ export function loadConfig(env = process.env) {
     host,
     /** Adressen brukerne når appen på, uten skråstrek til slutt. Brukes i e-poster og til å kjenne igjen egne forespørsler. */
     origin: publicUrl.origin,
+    /** Hvor adressen kom fra: 'PUBLIC_URL', 'FLY_APP_NAME', eller null (localhost under utvikling). */
+    originFrom,
     hostname: publicUrl.hostname,
     secure,
     dataDir,

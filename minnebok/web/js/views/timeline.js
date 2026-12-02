@@ -2,6 +2,10 @@
 // Øverst står det som ennå ikke er sendt (utboksen), så det man nettopp skrev alltid
 // synes – også uten nett. Filtrene (barn, type, favoritter, år) gir hver sin strøm i
 // det felles lageret, så det går raskt å bla fram og tilbake mellom dem.
+//
+// Familien legger inn fra hver sin telefon, og kanskje fra en PC som står fremme hele
+// dagen. Derfor henter tidslinja det nyeste av seg selv: når appen hentes fram, og hvert
+// minutt mens den synes. Det som kommer inn øverst, flytter ikke på det du leser lenger ned.
 
 import { formatDate, todayIso } from '/shared/dates.js';
 import { api, errorMessage } from '../api.js';
@@ -16,7 +20,8 @@ import { Menu } from '../components/menu.js';
 import { confirm } from '../components/overlays.js';
 import { Page } from '../components/page.js';
 import { Icon } from '../icons.js';
-import { entryCache, filterQuery, groupByMonth, isFiltered, matchesFilter, normalizeFilter } from '../lib/entries.js';
+import { entryCache, filterQuery, groupByMonth, isFiltered, matchesFilter, normalizeFilter, PAGE_SIZE } from '../lib/entries.js';
+import { usePolling } from '../lib/poll.js';
 import { html, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from '../lib/ui.js';
 import { navigate } from '../router.js';
 import { activeChildren, canEdit, useStore } from '../store.js';
@@ -40,6 +45,9 @@ const STARTERS = [
 
 // Eldre enn dette når appen hentes fram igjen: spør tjeneren om det er kommet noe nytt.
 const STALE_MS = 15_000;
+// Så mange minner fornyes på én gang. Har noen bladd lenger ned enn dette, fornyes resten
+// først når siden lastes på nytt.
+const REFRESH_MAX = 500;
 // Neste side hentes når bunnen er så nær.
 const AHEAD_PX = 1200;
 
@@ -52,12 +60,18 @@ function feedKey(familyId, filter) {
   return familyId ? `${familyId}|${JSON.stringify(normalizeFilter(filter))}` : null;
 }
 
+/** Hentet for lenge siden – eller «i framtida», fordi klokka på enheten er stilt tilbake. */
+function isStale(feed) {
+  const age = Date.now() - feed.loadedAt;
+  return age > STALE_MS || age < 0;
+}
+
 /**
  * Strømmen for et filter: det som er hentet (fra det felles lageret), og hvordan
  * hentingen går. Første side hentes når filteret er nytt; ellers vises det som er
  * hentet fra før med en gang, og fornyes i bakgrunnen når det er gammelt.
  */
-function useFeed(familyId, filter) {
+function useFeed(familyId, filter, online) {
   const [, rerender] = useReducer((n) => n + 1, 0);
   const statuses = useRef(new Map());
   const inFlight = useRef(new Set());
@@ -87,7 +101,11 @@ function useFeed(familyId, filter) {
     const known = entryCache.feed(fid, f);
     if (mode === 'more' && !known?.nextCursor) return;
     inFlight.current.add(flight);
-    patch(k, mode === 'more' ? { moreBusy: true, moreError: null } : { busy: true, error: null });
+    // Når lista alt står på skjermen, hentes den i det stille: en melding om at forrige
+    // forsøk feilet, blir stående til vi vet svaret. Ellers ville den forsvunnet og kommet
+    // tilbake hvert minutt mens tjeneren er nede, og hele lista hoppet opp og ned.
+    if (mode === 'more') patch(k, { moreBusy: true, moreError: null });
+    else patch(k, known ? { busy: true } : { busy: true, error: null });
     // Det som sendes, endres eller slettes mens svaret er underveis, legges oppå svaret.
     const since = entryCache.mark();
     try {
@@ -96,11 +114,14 @@ function useFeed(familyId, filter) {
         entryCache.appendFeed(fid, f, result, { since });
         patch(k, { moreBusy: false });
       } else {
-        const result = await api.entries(fid, filterQuery(f));
-        // Har vi noe fra før, byttes bare toppen ut – plassen lenger ned beholdes.
+        // Alt som er hentet, hentes på nytt, ikke bare første side: den som har bladd langt
+        // ned, skal også se det de andre har endret, slettet eller lagt inn med en gammel
+        // dato der. Plassen lenger ned beholdes.
+        const limit = Math.min(REFRESH_MAX, Math.max(PAGE_SIZE, known?.entries.length ?? 0));
+        const result = await api.entries(fid, filterQuery(f, { limit }));
         if (entryCache.feed(fid, f)) entryCache.refreshFeed(fid, f, result, { since });
         else entryCache.setFeed(fid, f, result, { since });
-        patch(k, { busy: false });
+        patch(k, { busy: false, error: null });
       }
     } catch (error) {
       patch(k, mode === 'more' ? { moreBusy: false, moreError: errorMessage(error) } : { busy: false, error: errorMessage(error) });
@@ -115,7 +136,7 @@ function useFeed(familyId, filter) {
   useEffect(() => {
     if (!key) return;
     const known = entryCache.feed(familyId, filter);
-    if (!known || Date.now() - known.loadedAt > STALE_MS) load('first');
+    if (!known || isStale(known)) load('first');
   }, [key, invalidated]);
 
   // Appen hentes fram igjen: noen andre i familien kan ha skrevet noe i mellomtiden.
@@ -124,7 +145,7 @@ function useFeed(familyId, filter) {
       if (document.visibilityState !== 'visible') return;
       const { familyId: fid, filter: f } = live.current;
       const known = fid ? entryCache.feed(fid, f) : null;
-      if (!known || Date.now() - known.loadedAt > STALE_MS) load('first');
+      if (!known || isStale(known)) load('first');
     };
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
@@ -134,7 +155,61 @@ function useFeed(familyId, filter) {
     };
   }, [load]);
 
+  // Står appen fremme hele tiden (en PC på kjøkkenbenken), skjer ingen av delene over.
+  // Da spør vi hvert minutt. Svaret flettes inn som over.
+  usePolling(() => load('first'), {
+    online,
+    freshAt: () => {
+      const { familyId: fid, filter: f } = live.current;
+      return (fid && entryCache.feed(fid, f)?.loadedAt) || 0;
+    },
+  });
+
   return { feed, status: statuses.current.get(key) ?? IDLE, load };
+}
+
+/**
+ * Det øverste kortet som synes, og hvor det står. Tas før lista endres, så det kan stå
+ * på samme sted etterpå. Øverst på siden trengs det ikke: der skal det nye synes.
+ */
+function scrollAnchor(key) {
+  if (window.scrollY <= 0) return null;
+  for (const card of document.querySelectorAll('.tl .tl-month [data-entry-id]')) {
+    const { top, bottom } = card.getBoundingClientRect();
+    if (bottom > 0) return { key, id: card.getAttribute('data-entry-id'), top, y: window.scrollY };
+  }
+  return null;
+}
+
+/**
+ * Holder det brukeren leser, i ro når noe kommer inn eller forsvinner over det (fra en
+ * annen enhet, eller når tidslinja henter seg selv). Chrome, Firefox og Safari fra versjon
+ * 27 gjør dette selv (scroll anchoring); på eldre iPhoner og iPader ville innholdet hoppe.
+ * Har nettleseren alt rettet det, eller har brukeren rullet i mellomtiden, gjøres ingenting.
+ */
+function useKeepScroll(key) {
+  const anchor = useRef(null);
+  const liveKey = useRef(key);
+  liveKey.current = key;
+
+  // Lageret sier fra før skjermen tegnes på nytt: da står kortene fortsatt der de stod.
+  useEffect(
+    () =>
+      entryCache.subscribe(() => {
+        if (!anchor.current) anchor.current = scrollAnchor(liveKey.current);
+      }),
+    [],
+  );
+
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    anchor.current = null;
+    if (!saved || saved.key !== key || window.scrollY !== saved.y) return;
+    const card = document.querySelector(`.tl .tl-month [data-entry-id="${saved.id}"]`);
+    if (!card) return;
+    const moved = card.getBoundingClientRect().top - saved.top;
+    if (Math.abs(moved) >= 1) window.scrollBy(0, moved);
+  });
 }
 
 // ---------- Deler av skjermen ----------
@@ -304,7 +379,8 @@ export function TimelineView({ query }) {
     setFilterState(remembered.filter);
   }, [familyId]);
 
-  const { feed, status, load } = useFeed(familyId, filter);
+  const { feed, status, load } = useFeed(familyId, filter, online);
+  useKeepScroll(feedKey(familyId, filter));
   const pendingAll = useOutbox();
 
   // ?ny=sitat|milepael|bilde: venter til rollen er kjent, så en leser får beskjed i stedet for et ark.

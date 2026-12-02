@@ -1,6 +1,9 @@
 name: Minnebok
 
-# Kjører testene for Minnebok (mappa minnebok/) når noe der endres.
+# Kjører testene for Minnebok (mappa minnebok/) når noe der endres, og prøver Docker-bildet.
+# Når endringen er på standardgreina og alt er grønt, legges Minnebok ut på Fly.io – men
+# bare hvis repoet har hemmeligheten FLY_API_TOKEN (se README, «Oppdatere»). Uten den hoppes
+# utleggingen over med en melding, og kjøringen er like grønn.
 # PolFinder har sin egen arbeidsflyt i publish.yml.
 
 on:
@@ -12,6 +15,8 @@ on:
     paths:
       - 'minnebok/**'
       - '.github/workflows/minnebok.yml'
+  # «Run workflow» i Actions: legger ut på nytt uten en ny endring.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -30,3 +35,106 @@ jobs:
           node-version: 24
       - name: Enhets- og API-tester
         run: npm test
+
+  docker:
+    name: Docker-bildet
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: minnebok
+    steps:
+      - uses: actions/checkout@v6
+      - name: Bygg bildet
+        run: docker build -t minnebok .
+      # Slik Fly og mange andre verter gjør det: volumet tilhører root, adressen kommer fra
+      # FLY_APP_NAME. Tjeneren skal gi seg selv volumet, kjøre som node, bli frisk og stoppe
+      # pent og raskt.
+      - name: Start bildet med et volum som tilhører root
+        run: |
+          data="$RUNNER_TEMP/minnebok-data"
+          sudo mkdir -m 755 "$data"
+          docker run -d --name minnebok -v "$data:/data" \
+            -e FLY_APP_NAME=minnebok-ci -e MAIL_PROVIDER=smtp -e SMTP_HOST=127.0.0.1 \
+            -e 'MAIL_FROM=Minnebok <minnebok@example.no>' minnebok
+          status=starting
+          for _ in $(seq 1 90); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' minnebok)
+            if [ "$status" = healthy ] || [ "$(docker inspect -f '{{.State.Running}}' minnebok)" = false ]; then break; fi
+            sleep 1
+          done
+          docker logs minnebok
+          if [ "$status" != healthy ]; then
+            echo "::error title=Docker-bildet::Tjeneren ble ikke frisk (status: $status)."
+            exit 1
+          fi
+          uid=$(docker exec minnebok awk '/^Uid:/ { print $2 }' /proc/1/status)
+          owner=$(sudo stat -c %u "$data/minnebok.db")
+          echo "Tjeneren kjører som uid $uid, og databasen tilhører uid $owner."
+          if [ "$uid" != 1000 ] || [ "$owner" != 1000 ]; then
+            echo "::error title=Docker-bildet::Tjeneren skal kjøre som node (1000) og eie /data."
+            exit 1
+          fi
+      - name: Stopp bildet
+        run: |
+          start=$(date +%s%N)
+          docker stop minnebok
+          ms=$(( ($(date +%s%N) - start) / 1000000 ))
+          code=$(docker inspect -f '{{.State.ExitCode}}' minnebok)
+          docker logs minnebok 2>&1 | tail -n 1
+          echo "Stoppet etter $ms ms med kode $code."
+          if [ "$code" != 0 ] || [ "$ms" -ge 6000 ]; then
+            echo "::error title=Docker-bildet::Tjeneren stoppet ikke pent innen 6 sekunder."
+            exit 1
+          fi
+
+  deploy:
+    name: Legg ut på Fly.io
+    needs: [test, docker]
+    # Bare fra standardgreina i dette repoet: aldri fra en pull request, en annen grein eller
+    # en fork.
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && !github.event.repository.fork
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # Én utlegging om gangen, og en som har startet, får gjøre seg ferdig.
+    concurrency:
+      group: minnebok-deploy
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: minnebok
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Er Fly satt opp?
+        id: ready
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          app=$(python3 -c "import tomllib; print(tomllib.load(open('fly.toml', 'rb')).get('app', ''))")
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::notice title=Minnebok ble ikke lagt ut::Repoet har ingen hemmelighet som heter FLY_API_TOKEN. Legg den til hvis hver endring skal legges ut av seg selv (README, «Oppdatere»)."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          elif [ -z "$app" ] || [ "$app" = minnebok-velg-navn ]; then
+            echo "::warning title=Minnebok ble ikke lagt ut::fly.toml har ikke appnavnet ditt ennå. Kjør fly launch (README) og legg den nye minnebok/fly.toml inn i repoet."
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Legger ut appen $app."
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Fly sin egen handling, låst til utgave 1.6 (samme commit som taggen).
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # 1.6
+        if: steps.ready.outputs.deploy == 'true'
+
+      # Bygges hos Fly. --ha=false: én maskin, for databasen kan bare brukes fra én.
+      - name: Legg ut
+        if: steps.ready.outputs.deploy == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl deploy --remote-only --ha=false

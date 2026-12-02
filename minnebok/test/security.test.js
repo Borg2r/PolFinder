@@ -139,6 +139,39 @@ test('oppsett: produksjon nekter å starte usikkert', () => {
   assert.equal(loadConfig({ ...base, ...prod, PUBLIC_URL: 'http://localhost:8787' }).origin, 'http://localhost:8787');
 });
 
+test('oppsett: på Fly.io er adressen appnavn.fly.dev når PUBLIC_URL mangler', () => {
+  const fly = { NODE_ENV: 'production', MAIL_PROVIDER: 'smtp', FLY_APP_NAME: 'minnebok-familien' };
+  const config = loadConfig({ ...base, ...fly });
+  assert.equal(config.origin, 'https://minnebok-familien.fly.dev');
+  assert.equal(config.hostname, 'minnebok-familien.fly.dev');
+  assert.equal(config.secure, true);
+  assert.equal(config.originFrom, 'FLY_APP_NAME', 'main.js logger at adressen kom fra Fly');
+
+  // Et eget domene vinner over Fly-navnet.
+  const own = loadConfig({ ...base, ...fly, PUBLIC_URL: 'https://minnebok.example.no' });
+  assert.equal(own.origin, 'https://minnebok.example.no');
+  assert.equal(own.originFrom, 'PUBLIC_URL');
+
+  // De andre vernene gjelder fortsatt.
+  refuses({ ...fly, MAIL_PROVIDER: 'console' }, /console/);
+  refuses({ ...fly, MINNEBOK_DEV: '1' }, /MINNEBOK_DEV/);
+  refuses({ ...fly, PUBLIC_URL: 'http://minnebok.example.no' }, /https/);
+  // Noe som ikke er et appnavn, skal ikke bli en del av adressen i e-postene.
+  for (const name of ['Minnebok', 'ond.example/sti', 'a b', '-minnebok', 'x'.repeat(64)]) {
+    refuses({ ...fly, FLY_APP_NAME: name }, /FLY_APP_NAME/);
+  }
+  // Hos Fly står appens egen adresse sist i X-Forwarded-For og klienten rett foran, derfor
+  // TRUST_PROXY=2 i fly.toml. Det klienten selv skriver i hodet, telles ikke.
+  const viaFly = (xff) => clientIp(request('POST', { 'x-forwarded-for': xff }, '172.16.1.2'), { trustProxy: 2 });
+  assert.equal(viaFly('203.0.113.9, 66.241.124.10'), '203.0.113.9');
+  assert.equal(viaFly('1.2.3.4, 203.0.113.9, 66.241.124.10'), '203.0.113.9');
+  assert.equal(loadConfig({ ...base, ...fly, TRUST_PROXY: '2' }).trustProxy, 2);
+
+  // Utenfor produksjon brukes FLY_APP_NAME ikke: der er standarden localhost.
+  assert.equal(loadConfig({ ...base, FLY_APP_NAME: 'minnebok-familien' }).origin, 'http://localhost:8787');
+  assert.equal(loadConfig(base).originFrom, null);
+});
+
 test('oppsett: en DATA_DIR som ikke kan brukes, gir en forståelig melding – ikke en rå feil fra Node', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'minnebok-config-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

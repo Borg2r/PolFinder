@@ -3,6 +3,9 @@
 // Lista fra tjeneren har bare sammendrag. Forsiden tegnes med den ekte sidetegneren, så
 // hver bok hentes for seg (og minnene forsiden peker på) – i bakgrunnen, mens kortene
 // alt står der.
+//
+// En bok kan lages eller endres på en annen enhet mens hylla står fremme. Hylla spør derfor
+// etter lista hvert minutt mens den synes, og henter bare forsidene som er nye eller endret.
 
 import { formatOf } from '/shared/book/formats.js';
 import { formatDate } from '/shared/dates.js';
@@ -16,7 +19,8 @@ import { confirm, toast } from '../components/overlays.js';
 import { Page } from '../components/page.js';
 import { Icon } from '../icons.js';
 import { useIsDesktop } from '../lib/hooks.js';
-import { html, useEffect, useState } from '../lib/ui.js';
+import { usePolling } from '../lib/poll.js';
+import { html, useEffect, useRef, useState } from '../lib/ui.js';
 import { Link } from '../router.js';
 import { canEdit, useStore } from '../store.js';
 
@@ -131,43 +135,81 @@ export function BooksView() {
   const familyId = useStore((state) => state.familyId);
   const family = useStore((state) => state.family);
   const userId = useStore((state) => state.user?.id);
+  const online = useStore((state) => state.online);
   useStore((state) => state.role);
   const editable = canEdit();
   const desktop = useIsDesktop();
   const [state, setState] = useState({ status: 'loading', books: [], error: null });
   const [covers, setCovers] = useState(() => new Map());
   const [attempt, setAttempt] = useState(0);
+  // Hentingen som gjelder nå (familien kan byttes mens et svar er underveis).
+  const current = useRef(null);
 
   useEffect(() => {
     if (!familyId) return undefined;
-    let alive = true;
-    setState((old) => ({ ...old, status: old.books.length ? 'ready' : 'loading', error: null }));
-    api
-      .books(familyId)
-      .then(({ books }) => {
-        if (!alive) return;
-        setState({ status: 'ready', books, error: null });
-        // Forsidene: noen få om gangen, så lista ikke venter på den tregeste.
-        const queue = [...books];
-        const next = async () => {
-          const book = queue.shift();
-          if (!book || !alive) return;
-          try {
-            const { book: full } = await api.book(familyId, book.id);
-            const ctx = await loadCoverCtx(familyId, full.doc);
-            if (alive) setCovers((old) => new Map(old).set(book.id, { doc: full.doc, ctx, version: full.version }));
-          } catch {
-            // Uten forside står kortet med en tom bok; resten av lista er like brukbar.
-          }
-          await next();
-        };
-        for (let i = 0; i < PARALLEL; i += 1) next();
-      })
-      .catch((error) => alive && setState({ status: 'error', books: [], error }));
+    // Forsiden til hver bok, i den utgaven som er hentet eller underveis.
+    const coverOf = new Map();
+    // deleted: bøker slettet her. Et svar som var underveis da, kjenner ikke til det.
+    const run = { familyId, alive: true, busy: false, loadedAt: 0, deleted: 0 };
+    current.current = run;
+
+    const fetchCovers = (books) => {
+      const queue = books.filter((book) => coverOf.get(book.id) !== book.version);
+      for (const book of queue) coverOf.set(book.id, book.version);
+      // Noen få om gangen, så lista ikke venter på den tregeste.
+      const next = async () => {
+        const book = queue.shift();
+        if (!book || !run.alive) return;
+        try {
+          const { book: full } = await api.book(familyId, book.id);
+          const ctx = await loadCoverCtx(familyId, full.doc);
+          if (run.alive) setCovers((old) => new Map(old).set(book.id, { doc: full.doc, ctx, version: full.version }));
+        } catch {
+          // Uten forside står kortet med en tom bok; resten av lista er like brukbar. Neste
+          // gang lista hentes, prøver vi igjen.
+          coverOf.delete(book.id);
+        }
+        await next();
+      };
+      for (let i = 0; i < Math.min(PARALLEL, queue.length); i += 1) next();
+    };
+
+    /** @param {boolean} quiet i bakgrunnen: en feil lar lista som står, stå */
+    run.load = async (quiet) => {
+      if (run.busy || !run.alive) return;
+      run.busy = true;
+      if (!quiet) setState((old) => ({ ...old, status: old.books.length ? 'ready' : 'loading', error: null }));
+      const deleted = run.deleted;
+      try {
+        const { books } = await api.books(familyId);
+        if (!run.alive || run.deleted !== deleted) return;
+        run.loadedAt = Date.now();
+        // Ingenting nytt: ingen grunn til å tegne hylla på nytt.
+        setState((old) =>
+          old.status === 'ready' && JSON.stringify(old.books) === JSON.stringify(books) ? old : { status: 'ready', books, error: null },
+        );
+        fetchCovers(books);
+      } catch (error) {
+        if (run.alive && !quiet) setState({ status: 'error', books: [], error });
+      } finally {
+        run.busy = false;
+      }
+    };
+
+    run.load(false);
     return () => {
-      alive = false;
+      run.alive = false;
+      if (current.current === run) current.current = null;
     };
   }, [familyId, attempt]);
+
+  // Hylla står fremme: se etter nye og endrede bøker hvert minutt. Bare lista hentes; en
+  // forside hentes bare når boka er ny eller har fått en ny versjon.
+  // Gikk første henting galt, retter dette det opp av seg selv når nettet er tilbake.
+  usePolling(() => current.current?.load(true), {
+    online,
+    freshAt: () => current.current?.loadedAt ?? 0,
+  });
 
   const remove = async (book) => {
     const ok = await confirm({
@@ -179,6 +221,7 @@ export function BooksView() {
     if (!ok) return;
     try {
       await api.deleteBook(familyId, book.id);
+      if (current.current) current.current.deleted += 1;
       setState((old) => ({ ...old, books: old.books.filter((item) => item.id !== book.id) }));
       toast('Boka er slettet');
     } catch (error) {

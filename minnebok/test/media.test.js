@@ -10,7 +10,7 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { createMediaStore, VARIANTS } from '../server/media-store.js';
-import { DETACHED_KEEP_MS, MAX_MEDIA_PER_FAMILY, UPLOAD_KEEP_MS, VARIANT_LIMITS } from '../server/routes/media.js';
+import { DETACHED_KEEP_MS, DISK_RESERVE_BYTES, MAX_MEDIA_PER_FAMILY, UPLOAD_KEEP_MS, VARIANT_LIMITS } from '../server/routes/media.js';
 import { newId } from '../shared/ids.js';
 import { DAY, fakeJpeg, HOUR, MINUTE, startApp, T0 } from './helpers.js';
 
@@ -678,6 +678,41 @@ test('plass: to opplastinger samtidig kan ikke begge få den siste plassen', asy
   assert.ok(results.filter((res) => res.status === 413).every((res) => res.body.error.code === 'quota_exceeded'));
   assert.equal(mediaCount(app, family), 1);
   assert.deepEqual(readdirSync(familyDir(app, family)).length, 1);
+});
+
+test('plass: når disken nesten er full, avvises bilder, men innlogging og minner virker', async (t) => {
+  const { app, kari, family, base } = await household(t);
+  const warnings = [];
+  app.services.log.warn = (message) => warnings.push(message);
+  let free = DISK_RESERVE_BYTES + 1_000_000;
+  app.services.media.freeBytes = () => free;
+
+  // Det er plass til dette bildet og den avsatte delen etterpå.
+  assert.equal((await kari.upload(`${base}/media/${newId()}/medium`, fakeJpeg(1600, 1200, 900_000))).status, 200);
+  free -= 900_000;
+  const mid = newId();
+  const full = refused(await kari.upload(`${base}/media/${mid}/medium`, fakeJpeg(1600, 1200, 200_000)), 413, 'disk_full');
+  assert.match(full.body.error.message, /Tjeneren er full/);
+  assert.equal(mediaRow(app, mid), undefined);
+  assert.equal(hasFiles(app, family, mid), false);
+  assert.ok(warnings.some((line) => /Disken er nesten full/.test(line)));
+
+  // Plassen som er holdt av, gjør at databasen fortsatt kan skrive: et minne uten bilde lagres.
+  const entry = newId();
+  const saved = await kari.put(`${base}/entries/${entry}`, {
+    type: 'quote', date: '2026-05-01', text: 'Fortsatt plass til ord', note: '', childIds: [], mediaIds: [], favorite: false, createOnly: true,
+  });
+  assert.equal(saved.status, 201, JSON.stringify(saved.body));
+
+  // Når det er ryddet eller disken er gjort større, går det igjen.
+  free = 10 * DISK_RESERVE_BYTES;
+  assert.equal((await kari.upload(`${base}/media/${mid}/medium`, fakeJpeg(1600, 1200, 200_000))).status, 200);
+});
+
+test('plass: disken leses fra mappa bildene ligger i', async (t) => {
+  const { app } = await household(t);
+  const free = app.services.media.freeBytes();
+  assert.ok(Number.isFinite(free) && free > 0, String(free));
 });
 
 test('plass: høyst 20 000 bilder i en minnebok, uansett hvor små de er', async (t) => {

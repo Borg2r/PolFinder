@@ -1,6 +1,7 @@
-data
-.env
-test
-e2e
-node_modules
-*.md
+# Bare det bildet trenger, sendes til byggingen (også Fly sin byggemaskin). Alt annet holdes
+# ute: .env med passord, data/, og sikkerhetskopier du har hentet ned i denne mappa.
+*
+!package.json
+!server
+!shared
+!web

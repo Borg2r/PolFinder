@@ -5,6 +5,9 @@
 import { createServer } from 'node:http';
 import { createApp } from './app.js';
 import { ConfigError, loadConfig } from './config.js';
+import { createLogger } from './log.js';
+import { restoreIfRequested } from './restore.js';
+import { dropRoot } from './run-as.js';
 
 // .env leses her og ikke med --env-file-if-exists: Nodes klokke-modus (npm run dev) krasjer
 // når fila det får beskjed om, ikke finnes. Variabler som alt er satt, vinner over fila.
@@ -16,8 +19,14 @@ try {
 
 let config;
 let app;
+let runAs;
 try {
+  // Før noe annet: startet som root (Docker-bildet), gis datamappa til en vanlig bruker, og
+  // resten kjører som den. Se run-as.js.
+  runAs = dropRoot(process.env, { log: createLogger({ logLevel: process.env.LOG_LEVEL }) });
   config = loadConfig();
+  // En sikkerhetskopi lagt i DATA_DIR som gjenopprett.db tas i bruk før databasen åpnes.
+  restoreIfRequested(config, { log: createLogger(config) });
   // E-postoppsettet kontrolleres når leverandøren lages, og kan også stoppe oppstarten.
   app = createApp(config);
 } catch (error) {
@@ -37,6 +46,11 @@ server.keepAliveTimeout = 65 * 1000;
 server.listen(config.port, config.host, () => {
   log.info(`Minnebok kjører på ${config.origin} (lytter på ${config.host}:${config.port})`);
   log.info(`Data: ${config.dataDir} – e-post: ${config.mail.provider} – påmelding: ${config.signupMode}`);
+  if (runAs) log.info(`Kjører som ${runAs.name} (uid ${runAs.uid}), ikke root`);
+  else if (process.getuid?.() === 0) log.warn('Tjeneren kjører som root. Sett RUN_AS til en vanlig bruker (Docker-bildet bruker node).');
+  if (config.originFrom === 'FLY_APP_NAME') {
+    log.info(`PUBLIC_URL er ikke satt, så adressen er hentet fra Fly: ${config.origin}. Sett PUBLIC_URL hvis du tar i bruk et eget domene.`);
+  }
   if (config.dev) log.warn('Utviklingsmodus: engangskoden vises i nettleseren. Ikke bruk dette på nett.');
   checkMail();
 });

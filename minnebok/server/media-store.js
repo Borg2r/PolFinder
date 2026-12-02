@@ -5,7 +5,7 @@
 // får lese og skrive, avgjøres av rutene. Her finnes bare filene.
 
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, statfsSync } from 'node:fs';
 import { mkdir, open, rename, rm, stat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -90,5 +90,19 @@ export function createMediaStore({ config, log }) {
     await rm(familyDir(familyId), { recursive: true, force: true });
   }
 
-  return { VARIANTS, path, write, size, remove, removeFamily };
+  /** Ledig plass på disken bildene ligger på, i bytes. Kan den ikke leses, regnes den som nok. */
+  function freeBytes() {
+    // Bildemappa lages ved første opplasting. Før det spør vi datamappa den skal ligge i.
+    for (const dir of [rootDir(), dirname(rootDir())]) {
+      try {
+        const { bavail, bsize } = statfsSync(dir);
+        return Number(bavail) * Number(bsize);
+      } catch {
+        // Prøv neste.
+      }
+    }
+    return Infinity;
+  }
+
+  return { VARIANTS, path, write, size, remove, removeFamily, freeBytes };
 }

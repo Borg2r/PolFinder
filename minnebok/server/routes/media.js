@@ -17,6 +17,10 @@ const MB = 1024 * KB;
 /** Største fil per størrelse. Nettleseren lager dem godt under dette. */
 export const VARIANT_LIMITS = { thumb: 300 * KB, medium: 2 * MB, full: 15 * MB };
 export const MAX_MEDIA_PER_FAMILY = 20_000;
+// Så mye av disken holdes alltid ledig for databasen. Blir disken helt full, kan SQLite
+// ikke skrive noe: da får ingen logget inn, og ingen minner blir lagret. Bildene er det
+// eneste som tar mye plass, så det er de som må stoppe først.
+export const DISK_RESERVE_BYTES = 200 * MB;
 const DAY_MS = 24 * 60 * 60 * 1000;
 // Et bilde som aldri har vært i bruk, er en opplasting der minnet ennå ikke er sendt.
 // Utboksen på telefonen laster opp bildene først og minnet til slutt, og kan bli liggende
@@ -104,6 +108,12 @@ export default function register(router, services) {
       const full = usage.bytes - replaced + size > config.limits.familyQuotaBytes;
       if (full || (!row && usage.count >= MAX_MEDIA_PER_FAMILY)) {
         throw new HttpError(413, 'quota_exceeded', 'Det er ikke plass til flere bilder i denne minneboka.');
+      }
+      // Kvoten gjelder hver familie for seg, men alle deler samme disk (også papirkurven og
+      // sikkerhetskopien). Den siste plassen går til databasen.
+      if (media.freeBytes() - size < DISK_RESERVE_BYTES) {
+        log.warn(`Disken er nesten full: under ${DISK_RESERVE_BYTES / MB} MB ledig. Nye bilder avvises til det er ryddet eller disken er gjort større.`);
+        throw new HttpError(413, 'disk_full', 'Tjeneren er full, så bildet kan ikke lagres nå. Si fra til den som har satt opp Minnebok.');
       }
       if (!row) {
         db.run(

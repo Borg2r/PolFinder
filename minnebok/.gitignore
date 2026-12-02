@@ -1,0 +1,9 @@
+# Sikkerhetskopier hører ikke hjemme i repoet: der ligger e-postadressene, navnene og bildene
+# til familien. README henter dem til ~/Minnebok-kopier. Dette er et sikkerhetsnett i tilfelle
+# en kopi likevel havner her.
+*.db
+*.db-wal
+*.db-shm
+*.db.avvist
+*.tar
+minnebok-bilder-*/

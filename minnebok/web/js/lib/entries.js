@@ -246,8 +246,9 @@ export function createEntryCache({ now = Date.now } = {}) {
     },
 
     /**
-     * Første side er hentet på nytt (appen kom fram igjen): toppen byttes ut, og det
-     * som alt var hentet lenger ned beholdes, så brukeren ikke mister plassen sin.
+     * Lista er hentet på nytt fra toppen (appen kom fram igjen, eller hvert minutt): det
+     * svaret dekker, byttes ut, og det som alt var hentet lenger ned beholdes, så brukeren
+     * ikke mister plassen sin.
      * @param {{ since?: number }} [options] se mark()
      */
     refreshFeed(familyId, filter, { entries, nextCursor }, { since } = {}) {

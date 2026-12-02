@@ -1,0 +1,79 @@
+# Minnebok på Fly.io. Oppskriften står i README, under «Legg den på nett med Fly.io».
+#
+# Her står bare det som verken er hemmelig eller personlig. E-postadresser og passord
+# (OWNER_EMAILS, MAIL_FROM, SMTP_*, RESEND_API_KEY) settes med «fly secrets set» og havner
+# aldri i denne fila.
+#
+# fly launch skriver appnavnet du velger, inn her, og kan da skrive om fila uten disse
+# kommentarene. Det gjør ingenting: innstillingene blir de samme.
+
+app = "minnebok-velg-navn"
+# Stockholm, den nærmeste regionen for familier i Norge.
+primary_region = "arn"
+
+# Tjeneren avslutter pent på SIGTERM og er ute innen 5 sekunder (server/main.js). Fly venter
+# litt lenger enn det før den stopper maskinen med makt.
+kill_signal = "SIGTERM"
+kill_timeout = 10
+
+# Bygg med Dockerfile her. Uten denne linja leter fly launch selv i koden og kan skrive om
+# [mounts] under, avhengig av hva som er installert på maskinen din.
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  # Hos Fly er siste adresse i X-Forwarded-For appens egen IP-adresse, og klienten står rett
+  # foran (docs.fly.io/networking/request-headers). Med 2 telles grensene mot misbruk per
+  # besøkende. Med 1 ville alle sett ut som samme adresse og delt én grense.
+  TRUST_PROXY = "2"
+  SIGNUP_MODE = "invite"
+  DATA_DIR = "/data"
+  # Plass til bilder, i MB. Må være mindre enn volumet under, så det er rom for databasen
+  # og sikkerhetskopien: 2500 passer til 3 GB. Gjør du volumet større (fly volumes extend),
+  # hever du denne like mye og legger ut på nytt.
+  FAMILY_QUOTA_MB = "2500"
+  # PUBLIC_URL trengs ikke her: uten den bruker tjeneren https://<appnavn>.fly.dev.
+  # Med eget domene: fly secrets set PUBLIC_URL=https://minnebok.example.no
+
+# Database og bilder ligger på ett volum. SQLite kan bare brukes fra én maskin, så appen
+# skal ha nøyaktig én maskin og ett volum. Fly tar et øyeblikksbilde av volumet hver dag.
+# initial_size og snapshot_retention gjelder når fly deploy lager volumet. Lager du det selv
+# med fly volumes create (som i README), gir du de samme valgene der.
+[mounts]
+  source = "minnebok_data"
+  destination = "/data"
+  initial_size = "3gb"
+  snapshot_retention = 14
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  # Maskinen stopper når ingen har brukt appen på noen minutter, og starter igjen ved neste
+  # besøk. Det første besøket etter en pause tar da noen sekunder ekstra, men du betaler bare
+  # for tiden den går. For en familieapp er det et godt bytte: appen på telefonen viser det
+  # den har, og minner som legges inn imens, venter i utboksen til tjeneren svarer.
+  # Står tidslinja eller bokhylla åpen og synlig et sted (en PC på kjøkkenbenken), spør den
+  # tjeneren hvert minutt, og da går maskinen hele tiden. Skjulte faner og låste skjermer spør
+  # ikke.
+  # Ryddingen (utløpte koder, papirkurven, bilder som aldri kom med i et minne) kjøres hver
+  # gang tjeneren starter, og hver time mens den går.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    timeout = "5s"
+    path = "/api/health"
+
+# Målt i Docker-bildet: tjeneren bruker rundt 80 MB i ro. Et bilde som lastes opp, ligger i
+# minnet mens det tas imot, og tar omtrent dobbelt så mye plass som fila (bildene er som
+# regel 2–5 MB, men kan være opptil 15 MB). Med det minnet en 256 MB-maskin har til
+# overs, tålte tjeneren tre store bilder samtidig, men ble stoppet ved seks. Med 512 MB gikk
+# ti samtidig fint, og det koster bare litt mer.
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

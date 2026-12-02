@@ -190,7 +190,9 @@ export function BookNewView() {
       const full = apply(doc, { type: 'setPages', pages, seed: doc.options.seed });
       await api.putBook(familyId, id, { doc: full, baseVersion: 0 });
       toast('Boka er laget. Nå kan du justere den.', { tone: 'ok' });
-      navigate(`/bok/${id}`);
+      // Veiviseren byttes ut med boka i historikken. «Tilbake» fra editoren skal til hylla,
+      // ikke hit igjen, der det er lett å lage den samme boka en gang til.
+      navigate(`/bok/${id}`, { replace: true });
     } catch (error) {
       setFailure(errorMessage(error));
       setBusy(false);
