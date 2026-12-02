@@ -83,20 +83,51 @@ function readCopy(key, book, now, asked = false) {
     // bort noe (et nytt forslag erstatter alle sidene) eller kopien er gammel og glemt.
     // En kopi brukeren alt er spurt om, hentes aldri fram uten å spørre igjen.
     const ask = asked || (!same && (result.replaced || result.lost > 0 || now - at > ASK_AFTER_MS));
-    return { doc: result.doc, lost: result.lost, replaced: Boolean(result.replaced), at, ask };
+    // To kopier slått sammen (se combineCopies) kan alt ha mistet noe på veien.
+    const lost = result.lost + (Number(stored.lost) || 0);
+    const replaced = Boolean(result.replaced) || stored.replaced === true;
+    return { doc: result.doc, lost, replaced, at, ask };
   } catch {
     setPref(key, null);
     return null;
   }
 }
 
-/** Flytter en lagret verdi. Er lageret fullt, gjøres det plass ved å slette den gamle først. */
-function moveCopy(from, to) {
-  const copy = getPref(from);
-  setPref(to, copy);
-  if (getPref(to) === null) {
+/**
+ * To kopier som begge venter på svar, som én. Begge er alt flettet inn i boka slik den er nå
+ * (`doc`). Den nyeste flettes oppå den eldste, så det nyeste gjelder der begge har endret det
+ * samme. Det som ikke kom med underveis, telles.
+ */
+function combineCopies(older, newer, doc) {
+  const both = merge3(doc, newer.doc, older.doc);
+  return {
+    doc: both.doc,
+    lost: older.lost + newer.lost + both.lost,
+    replaced: older.replaced || newer.replaced || Boolean(both.replaced),
+    at: Math.min(older.at, newer.at),
+    ask: true,
+  };
+}
+
+/**
+ * Legger `value` der kopier som venter på svar, ligger (offerKey), og tar kopien bort fra
+ * økta sin plass (pendingKey) – den er med i `value`. Ingenting slettes før `value` faktisk
+ * er skrevet: er lageret fullt, gjøres det plass ved å ta bort kopien i økta sin plass
+ * først, og går det likevel ikke, legges den tilbake.
+ */
+function storeOffer(bookId, userId, value) {
+  const from = pendingKey(bookId, userId);
+  const to = offerKey(bookId, userId);
+  const written = () => sameDoc(getPref(to), value);
+  setPref(to, value);
+  if (!written()) {
+    const copy = getPref(from);
     setPref(from, null);
-    setPref(to, copy);
+    setPref(to, value);
+    if (!written()) {
+      setPref(from, copy);
+      return;
+    }
   }
   setPref(from, null);
 }
@@ -115,7 +146,7 @@ export function readPending(bookId, book, userId, now = Date.now()) {
 /**
  * @typedef {{ doc: object, history: object, version: number, canUndo: boolean, canRedo: boolean,
  *   save: 'saved'|'pending'|'saving'|'retry'|'error', error: string|null,
- *   notice: { name: string, self: boolean, lost: number }|null, restored: boolean }} SessionState
+ *   notice: { name: string, self: boolean, lost: number, dropped?: boolean }|null, restored: boolean }} SessionState
  */
 
 export class EditorSession {
@@ -165,10 +196,18 @@ export class EditorSession {
     const quiet = restored && !restored.ask ? restored : null;
     // En kopi det må spørres om, flyttes ut av økta sin egen plass før økta begynner å
     // speile – ellers ville den blitt slettet idet økta rydder etter seg (alt er jo lagret).
-    // Bare én kopi venter på svar: kommer det en ny, gjelder den, for den bygger på boka
-    // slik brukeren sist så den.
-    if (restored?.ask) moveCopy(pendingKey(this.bookId, userId), offerKey(this.bookId, userId));
-    const offer = restored?.ask ? restored : offered;
+    // Venter det alt en kopi på svar (brukeren gikk fra spørsmålet sist og redigerte videre
+    // uten at det ble lagret), slås de to sammen. Den eldste ble aldri hentet fram, så den
+    // nye har ikke endringene dens i seg – og ingen av dem skal forsvinne uten at brukeren
+    // er spurt. Den sammenslåtte bygger på boka slik den er nå.
+    let offer = offered;
+    if (restored?.ask) {
+      offer = offered ? combineCopies(offered, restored, book.doc) : restored;
+      const value = offered
+        ? { baseVersion: book.version, base: book.doc, mine: offer.doc, at: offer.at, userId, lost: offer.lost, replaced: offer.replaced }
+        : getPref(pendingKey(this.bookId, userId));
+      storeOffer(this.bookId, userId, value);
+    }
     const history = createHistory(book.doc);
     this.state = {
       doc: book.doc,
@@ -336,8 +375,9 @@ export class EditorSession {
       return;
     }
     const copy = { baseVersion: this.version, base: this.saved, mine: doc, at: Date.now(), userId: this.userId };
-    // Det som er sendt uten svar, kan ha kommet fram (se readCopy).
-    const sent = this.sending ? [...this.unconfirmed, this.sending] : this.unconfirmed;
+    // Det som er sendt uten svar, kan ha kommet fram (se readCopy). Et nytt forsøk sender det
+    // samme dokumentet igjen: hvert dokument tas med én gang.
+    const sent = this.sending && !this.unconfirmed.includes(this.sending) ? [...this.unconfirmed, this.sending] : this.unconfirmed;
     if (sent.length > 0) copy.sent = sent;
     setPref(pendingKey(this.bookId, this.userId), copy);
   }
@@ -390,7 +430,8 @@ export class EditorSession {
     } catch (error) {
       // Et klart nei (4xx) betyr at ingenting ble lagret. Ellers vet vi ikke.
       const status = Number(error?.status) || 0;
-      if (status < 400 || status >= 500) this.unconfirmed = [...this.unconfirmed.slice(-4), sending];
+      // Et nytt forsøk med det samme dokumentet (uten nett) legger det ikke til én gang til.
+      if (status < 400 || status >= 500) this.unconfirmed = [...this.unconfirmed.filter((doc) => doc !== sending).slice(-4), sending];
       // Ikke lenger på vei: kan den ha kommet fram, står den nå i unconfirmed (failed speiler).
       this.sending = null;
       await this.failed(error);
@@ -448,17 +489,25 @@ export class EditorSession {
     // Kom en av lagringene uten svar fram, og noen har endret boka etterpå, kjenner
     // flettingen igjen sidene den la til – uten å skrive over det andre har gjort med dem.
     let result = merge3(this.saved, this.state.doc, fresh.doc, sent);
+    let dropped = null;
     if (result.replaced) {
       const choice = this.askReplace ? await this.askReplace(info) : 'mine';
       if (this.disposed) return;
       // Det kan ha kommet endringer mens spørsmålet sto åpent: flett på nytt fra det som gjelder nå.
-      result = choice === 'theirs' ? { doc: fresh.doc, lost: 0 } : merge3(this.saved, this.state.doc, fresh.doc, sent);
+      result = merge3(this.saved, this.state.doc, fresh.doc, sent);
+      if (choice === 'theirs') {
+        dropped = result.doc;
+        result = { doc: fresh.doc, lost: 0 };
+      }
     }
     this.saved = fresh.doc;
     this.version = fresh.version;
     // Angrestegene hører til en versjon som ikke finnes lenger: å angre ville tatt bort
-    // det de andre har gjort.
-    const patch = { history: createHistory(result.doc), notice: { ...info, lost: result.lost } };
+    // det de andre har gjort. Unntaket er mitt nye forslag når deres versjon ble beholdt
+    // (eller spørsmålet bare ble lukket): det ligger ett «Angre» unna, så det aldri er
+    // borte for godt uten at brukeren vet det.
+    const history = dropped ? commit(createHistory(dropped), result.doc) : createHistory(result.doc);
+    const patch = { history, notice: { ...info, lost: result.lost, dropped: Boolean(dropped) } };
     if (this.conflicts <= MAX_CONFLICTS) {
       this.again = true;
       this.set(patch);

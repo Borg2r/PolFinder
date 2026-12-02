@@ -519,10 +519,10 @@ export default async function ({ check, startE2E }) {
     const confirmSheet = page.getByRole('alertdialog', { name: 'Logge ut alle enheter?' });
     await confirmSheet.getByRole('button', { name: 'Logg ut alle' }).click();
     await page.waitForURL('**/logg-inn');
-    // Den andre enheten oppdager at innloggingen er borte, og logger ut her også – så
-    // tjeneren ber nettleseren tømme mellomlageret for familiens bilder.
+    // Den andre enheten oppdager at innloggingen er borte – og tjeneren ber nettleseren der
+    // tømme mellomlageret for familiens bilder.
     const clearedThere = kariDesktop.page
-      .waitForResponse((response) => response.url().endsWith('/api/auth/logout') && response.request().method() === 'POST', { timeout: 10_000 })
+      .waitForResponse((response) => response.url().endsWith('/api/auth/clear-cache') && response.request().method() === 'POST', { timeout: 10_000 })
       .then(async (response) => (await response.allHeaders())['clear-site-data'] === '"cache"', () => false);
     await e2e.open(kariDesktop.page, '/meg');
     await kariDesktop.page.waitForURL('**/logg-inn');
@@ -534,6 +534,57 @@ export default async function ({ check, startE2E }) {
     const darkLogin = await e2e.newPage({ viewport: MOBILE, colorScheme: 'dark' });
     await e2e.open(darkLogin.page, '/logg-inn');
     await e2e.shot(darkLogin.page, 'people-login-dark');
+
+    // ---------- Et sent 401 logger ikke ut en ny innlogging ----------
+    //
+    // To faner deler kjeks. Innloggingen avsluttes fra en annen enhet mens fane B har et kall
+    // på vei med den gamle kjeksen, og svaret (401) blir forsinket. I mellomtiden logger
+    // brukeren inn på nytt i fane A. Når det sene svaret kommer fram i B, skal den nye
+    // innloggingen leve videre – i begge fanene.
+    const fetter = await e2e.newUserPage('fetter@example.no', 'Fetter');
+    const fetterFamily = e2e.seedFamily(fetter.user, 'Familien Dahl');
+    const tabA = fetter.page;
+    await e2e.open(tabA, '/');
+    const tabB = await fetter.context.newPage();
+    await e2e.open(tabB, '/');
+    await fetter.user.post('/api/auth/logout-all');
+    let answered;
+    let release;
+    const staleStatus = new Promise((resolve) => (answered = resolve));
+    const held = new Promise((resolve) => (release = resolve));
+    await tabB.route('**/api/families/*/children', async (route) => {
+      const response = await route.fetch();
+      answered(response.status());
+      await held;
+      await route.fulfill({ response });
+    });
+    const authCalls = [];
+    tabB.on('request', (request) => {
+      if (request.url().includes('/api/auth/')) authCalls.push(new URL(request.url()).pathname);
+    });
+    const lateCall = tabB.evaluate(
+      (fid) => import('/js/api.js').then(({ api }) => api.children(fid)).then(() => 'ok', (error) => error.code),
+      fetterFamily.id,
+    );
+    const firstAnswer = await staleStatus;
+    await e2e.open(tabA, '/');
+    await tabA.waitForURL('**/logg-inn');
+    await tabA.getByLabel('Engangskode').fill(await requestCode(tabA, 'fetter@example.no'));
+    await tabA.locator('#app-shell[data-route="timeline"]').waitFor({ timeout: 10_000 });
+    const probed = tabB.waitForResponse((response) => response.url().endsWith('/api/me'), { timeout: 10_000 }).catch(() => null);
+    release();
+    const lateResult = await lateCall;
+    await probed;
+    await settle(tabB, 800);
+    const stillIn = (await getJson(tabA, '/api/me')).user?.email === 'fetter@example.no';
+    const cookieKept = (await fetter.context.cookies()).some((item) => item.httpOnly);
+    check(
+      'et sent 401 fra før en ny innlogging, logger ikke ut den nye',
+      firstAnswer === 401 && lateResult === 'unauthorized' && stillIn && cookieKept && authCalls.length === 0,
+      `${firstAnswer} ${lateResult} ${stillIn} ${cookieKept} ${authCalls.join(',')}`,
+    );
+    const tabBUser = await tabB.evaluate(async () => (await import('/js/store.js')).store.get().user?.email ?? null);
+    check('og fanen som fikk det sene svaret, er fortsatt innlogget', tabBUser === 'fetter@example.no' && pathOf(tabB) === '/', `${tabBUser} ${pathOf(tabB)}`);
 
     check('ingen feil i nettleseren', e2e.problems.length === 0, e2e.problems.slice(0, 5).join(' | '));
   } finally {

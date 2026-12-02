@@ -880,6 +880,21 @@ test('invitasjon: en ventende invitasjon ryddes bort når adressen blir medlem d
   assert.deepEqual(invitesOf(app, family), []);
 });
 
+test('invitasjon: den som alt har bruker og legges til med en gang, får vite at hen er med – ikke at ingenting skjer', async (t) => {
+  const { app, kari, family, base } = await household(t);
+  const per = app.login('per@example.no', 'Per');
+  const res = await kari.post(`${base}/invites`, { email: 'per@example.no', role: 'viewer' });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.member.userId, per.user.id);
+  assert.equal(res.body.mailSent, true);
+  const [mail] = app.sent;
+  assert.equal(mail.to, 'per@example.no');
+  assert.match(mail.subject, /har lagt deg til i minneboka «/);
+  assert.match(mail.text, /forlate minneboka under «Familie» i appen/);
+  assert.doesNotMatch(mail.text + mail.html, /Ingenting skjer|se bort fra denne e-posten/);
+  assert.equal(roleOf(app, family, per), 'viewer');
+});
+
 test('invitasjon: den som allerede er med, kan ikke inviteres på nytt', async (t) => {
   const { app, kari, ola, family, base } = await household(t);
   refused(await kari.post(`${base}/invites`, { email: 'Ola@example.no', role: 'owner' }), 409, 'already_member');

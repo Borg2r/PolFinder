@@ -159,7 +159,8 @@ databasefila mens tjeneren skriver, kan bli ødelagt.
 - Bilder og minner vises bare til medlemmer av familien. Tjenestearbeideren lagrer aldri
   svar fra API-et på enheten, og utlogging ber nettleseren tømme mellomlageret. Det skjer
   også når appen oppdager at innloggingen alt er avsluttet (utløpt, eller «Logg ut alle
-  enheter» fra en annen). Minner som ikke er sendt ennå, blir liggende på enheten og
+  enheter» fra en annen) – uten å røre kjeksen, så et sent svar aldri logger ut en ny
+  innlogging i en annen fane. Minner som ikke er sendt ennå, blir liggende på enheten og
   sendes når den samme personen logger inn igjen. Logger en annen inn, sendes de ikke.
 - Ingen data sendes til andre enn e-postleverandøren, og den får bare adressen og koden
   eller invitasjonen.

@@ -170,9 +170,18 @@ test('et nytt forslag for hele boka erstatter sidene og sier fra', () => {
 // klokka styres av testen (mock.timers), så pausene mellom forsøk ikke tar ekte tid.
 
 const memoryStorage = new Map();
+// Hvor mange tegn lageret har plass til, for testene med fullt lager.
+let storageQuota = Infinity;
+const storageUsed = () => [...memoryStorage].reduce((sum, [key, value]) => sum + key.length + value.length, 0);
 globalThis.localStorage = {
   getItem: (key) => (memoryStorage.has(key) ? memoryStorage.get(key) : null),
-  setItem: (key, value) => memoryStorage.set(key, String(value)),
+  setItem: (key, value) => {
+    const old = memoryStorage.has(key) ? key.length + memoryStorage.get(key).length : 0;
+    if (storageUsed() - old + key.length + String(value).length > storageQuota) {
+      throw Object.assign(new Error('Lageret er fullt'), { name: 'QuotaExceededError' });
+    }
+    memoryStorage.set(key, String(value));
+  },
   removeItem: (key) => memoryStorage.delete(key),
   key: (i) => [...memoryStorage.keys()][i] ?? null,
   get length() {
@@ -573,4 +582,147 @@ test('en kopi brukeren ikke har svart på, overlever at editoren lukkes, appen l
   await accepted.flush();
   assert.equal(stored(), null, 'lagret og ryddet');
   accepted.dispose();
+});
+
+test('går brukeren fra spørsmålet og redigerer videre uten at det blir lagret, forsvinner ingen av kopiene', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 });
+  const HOUR = 60 * 60 * 1000;
+  const { doc: v1 } = makeBook(30, 5);
+  const offerKeyB9 = 'minnebok:book:B9:offer:kari';
+  const pendingKeyB9 = 'minnebok:book:B9:pending:kari';
+
+  /** Kari la til en side som aldri ble lagret. Ola har lagret siden. Kari går fra spørsmålet, mister nettet og endrer tittelen. */
+  async function twoCopies() {
+    memoryStorage.clear();
+    storageQuota = Infinity;
+    const kari = apply(v1, { type: 'addPage', pageId: 'kariside', afterPageId: v1.pages[3].id, template: 'p1' });
+    const firstAt = Date.now() - 25 * HOUR;
+    localStorage.setItem(pendingKeyB9, JSON.stringify({ baseVersion: 1, base: v1, mine: kari, at: firstAt, userId: 'kari' }));
+    const server = { id: 'B9', version: 7, doc: apply(v1, { type: 'setBook', patch: { title: 'Olas tittel' } }), updatedBy: { id: 'ola', name: 'Ola' } };
+    const net = { online: true };
+    const api = {
+      putBook: async (f, b, { doc }) => {
+        if (!net.online) throw offline();
+        server.version += 1;
+        server.doc = doc;
+        return { book: { version: server.version } };
+      },
+      book: async () => ({ book: server }),
+    };
+    const first = new EditorSession({ api, familyId: 'F', book: { ...server }, userId: 'kari', askRestore: async () => 'later' });
+    await settle(t, 0);
+    net.online = false;
+    first.apply([{ type: 'setBook', patch: { title: 'Karis tittel' } }]);
+    await settle(t, 2000);
+    first.dispose();
+    // Den lukkede økta prøver én gang til før den gir seg (og speiler da kopien på nytt).
+    await settle(t, 5000);
+    assert.notEqual(localStorage.getItem(offerKeyB9), null, 'den første kopien venter på svar');
+    assert.notEqual(localStorage.getItem(pendingKeyB9), null, 'og den nye ligger på sin plass');
+    // To dager senere har Ola lagret igjen.
+    t.mock.timers.tick(48 * HOUR);
+    server.doc = apply(server.doc, { type: 'setBook', patch: { theme: 'natt' } });
+    server.version = 9;
+    net.online = true;
+    return { server, api, firstAt };
+  }
+  const open = ({ server, api }, answer, asked = []) =>
+    new EditorSession({ api, familyId: 'F', book: { ...server }, userId: 'kari', askRestore: async (info) => (asked.push(info), answer) });
+  const hasBoth = (doc) => doc.pages.some((page) => page.id === 'kariside') && doc.title === 'Karis tittel';
+
+  // «Hent fram mine»: begge kopiene kommer med, og Olas siste endring står.
+  let ctx = await twoCopies();
+  const asked = [];
+  const accepted = open(ctx, 'mine', asked);
+  await settle(t, 0);
+  assert.equal(asked.length, 1, 'spurt én gang');
+  assert.equal(asked[0].at, ctx.firstAt, 'tiden er den eldste kopiens');
+  assert.ok(hasBoth(accepted.getState().doc), 'siden fra den første kopien og tittelen fra den andre');
+  assert.equal(accepted.getState().doc.theme, 'natt', 'og Olas endring står');
+  await accepted.flush();
+  assert.ok(hasBoth(ctx.server.doc), 'og alt er lagret');
+  assert.equal(localStorage.getItem(offerKeyB9), null);
+  accepted.dispose();
+
+  // Går fra spørsmålet igjen: den sammenslåtte kopien venter, og gir det samme neste gang.
+  ctx = await twoCopies();
+  const later = open(ctx, 'later');
+  await settle(t, 0);
+  later.dispose();
+  assert.equal(localStorage.getItem(pendingKeyB9), null, 'bare én kopi venter nå');
+  const again = readPending('B9', ctx.server, 'kari');
+  assert.ok(again.ask && hasBoth(again.doc), 'og den har begge endringene');
+
+  // «Behold boka slik den er»: begge er borte.
+  const declined = open(ctx, 'theirs');
+  await settle(t, 0);
+  declined.dispose();
+  assert.equal(readPending('B9', ctx.server, 'kari'), null);
+
+  // Fullt lager: den sammenslåtte kopien er større enn den som ventet, og får bare plass
+  // når kopien den tar med seg, er borte.
+  ctx = await twoCopies();
+  const smaller = localStorage.getItem(offerKeyB9).length;
+  storageQuota = storageUsed();
+  const full = open(ctx, 'later');
+  await settle(t, 0);
+  full.dispose();
+  assert.ok(localStorage.getItem(offerKeyB9).length > smaller, 'den sammenslåtte kopien er skrevet');
+  storageQuota = Infinity;
+  const kept = readPending('B9', ctx.server, 'kari');
+  assert.ok(kept?.ask && hasBoth(kept.doc), 'ingen av kopiene er borte');
+});
+
+test('uten nett sendes det samme dokumentet igjen og igjen – men det speiles bare én gang', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  memoryStorage.clear();
+  const { doc } = makeBook(30, 5);
+  const book = { id: 'B10', version: 3, doc };
+  const api = { putBook: async () => Promise.reject(offline()), book: async () => ({ book }) };
+  const session = new EditorSession({ api, familyId: 'F', book, userId: 'kari' });
+  session.apply([{ type: 'setBook', patch: { title: 'Ny' } }]);
+  for (let i = 0; i < 8; i += 1) await settle(t, 31_000);
+  const copy = JSON.parse(localStorage.getItem('minnebok:book:B10:pending:kari'));
+  assert.equal(copy.mine.title, 'Ny');
+  assert.equal(copy.sent.length, 1, 'ett dokument, ikke ett per forsøk');
+  session.dispose();
+});
+
+test('mitt nye forslag og en annens lagring: beholdes deres versjon (eller lukkes spørsmålet), er forslaget ett «Angre» unna', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  memoryStorage.clear();
+  const { doc } = makeBook(30, 5);
+  const server = { id: 'B11', version: 4, doc };
+  const api = {
+    async putBook(f, b, body) {
+      if (body.baseVersion !== server.version) throw conflict();
+      server.doc = body.doc;
+      server.version += 1;
+      return { book: { version: server.version } };
+    },
+    async book() {
+      return { book: { ...server, updatedBy: { id: 'ola', name: 'Ola' } } };
+    },
+  };
+  // Lukket spørsmål og «Behold Olas versjon» gir begge 'theirs' (se views/book-editor.js).
+  const session = new EditorSession({ api, familyId: 'F', book: { ...server }, userId: 'kari', askReplace: async () => 'theirs' });
+  const mine = newSuggestion(doc);
+  session.edit(mine);
+  // Ola lagrer en ny side rett før Kari.
+  server.doc = apply(doc, { type: 'addPage', pageId: 'olaside', afterPageId: doc.pages[3].id, template: 'p1' });
+  server.version = 5;
+  await session.flush();
+  await settle(t, 0);
+  const state = session.getState();
+  assert.equal(state.doc, server.doc, 'Olas versjon gjelder');
+  assert.equal(server.version, 5, 'og ingenting ble lagret over den');
+  assert.equal(state.notice?.dropped, true, 'beskjeden sier at forslaget ikke ble brukt');
+  assert.equal(state.canUndo, true);
+
+  session.undo();
+  assert.equal(session.getState().doc.options.seed, mine.options.seed, '«Angre» henter forslaget fram igjen');
+  await session.flush();
+  assert.equal(server.version, 6);
+  assert.equal(server.doc.options.seed, mine.options.seed, 'og det kan lagres');
+  session.dispose();
 });

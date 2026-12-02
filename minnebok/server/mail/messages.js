@@ -104,17 +104,24 @@ ${origin}
  * askFirst: med åpen registrering blir ingen medlem av å logge inn – mottakeren må selv si
  * ja i appen (routes/families.js). Da skal e-posten si det, så ingen tror at det å la være
  * å svare er det samme som å si nei, eller at innloggingen alene gjør dem til medlem.
+ *
+ * added: med lukket registrering legges den som alt har bruker, til med en gang. Da er
+ * mottakeren med allerede, og e-posten skal ikke love at ingenting skjer – den sier hvordan
+ * en går ut igjen.
  */
-export function inviteMail({ inviterName, familyName, origin, askFirst = false }) {
+export function inviteMail({ inviterName, familyName, origin, askFirst = false, added = false }) {
   const who = mailSafeName(inviterName, 'Noen i familien');
   const family = mailSafeName(familyName, 'uten navn');
-  const subject = `${who} har invitert deg til minneboka «${family}»`;
+  const did = added ? 'har lagt deg til i' : 'har invitert deg til';
+  const subject = `${who} ${did} minneboka «${family}»`;
   const login = 'Logg inn med e-postadressen denne e-posten kom til. Du får en engangskode på e-post og trenger ikke noe passord.';
   const answer = 'Trykk «Bli med» i appen hvis du vil være med.';
-  const nothingYet = askFirst ? 'Ingenting skjer før du selv sier ja.' : 'Ingenting skjer før du selv logger inn.';
+  const nothingYet = added
+    ? 'Vil du ikke være med? Da kan du forlate minneboka under «Familie» i appen.'
+    : `Vet du ikke hva dette gjelder? Da kan du se bort fra denne e-posten. ${askFirst ? 'Ingenting skjer før du selv sier ja.' : 'Ingenting skjer før du selv logger inn.'}`;
   const text = `Hei,
 
-${who} har invitert deg til minneboka «${family}» – et sted der familien samler sitater, milepæler og bilder av ungene.
+${who} ${did} minneboka «${family}» – et sted der familien samler sitater, milepæler og bilder av ungene.
 
 Slik kommer du inn:
 
@@ -122,7 +129,7 @@ Slik kommer du inn:
   2. ${login}
 ${askFirst ? `  3. ${answer}
 ` : ''}
-Vet du ikke hva dette gjelder? Da kan du se bort fra denne e-posten. ${nothingYet}
+${nothingYet}
 
 Hilsen Minnebok
 `;
@@ -131,11 +138,11 @@ Hilsen Minnebok
   const html = page(
     escapeHtml(subject),
     `<p style="${P}">Hei,</p>
-<p style="${P}"><strong>${escapeHtml(who)}</strong> har invitert deg til minneboka <strong>«${escapeHtml(family)}»</strong> – et sted der familien samler sitater, milepæler og bilder av ungene.</p>
+<p style="${P}"><strong>${escapeHtml(who)}</strong> ${did} minneboka <strong>«${escapeHtml(family)}»</strong> – et sted der familien samler sitater, milepæler og bilder av ungene.</p>
 <p style="margin:0 0 20px"><a class="box" href="${escapeHtml(origin)}" style="${button}">Åpne Minnebok</a></p>
 <p style="${P}">${escapeHtml(login)}${askFirst ? ` ${escapeHtml(answer)}` : ''}</p>
 <p class="muted" style="${MUTED}">Virker ikke knappen? Åpne ${escapeHtml(origin)} i nettleseren.</p>
-<p class="muted" style="${MUTED}">Vet du ikke hva dette gjelder? Da kan du se bort fra denne e-posten. ${escapeHtml(nothingYet)}</p>`,
+<p class="muted" style="${MUTED}">${escapeHtml(nothingYet)}</p>`,
   );
   return { subject, text, html };
 }

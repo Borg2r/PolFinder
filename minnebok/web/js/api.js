@@ -156,6 +156,8 @@ export function createApi(options = {}) {
     verify: (email, code) => request('POST', '/auth/verify', { json: { email, code } }),
     logout: () => request('POST', '/auth/logout'),
     logoutAll: () => request('POST', '/auth/logout-all'),
+    /** Ber nettleseren tømme mellomlageret. Rører verken kjeksen eller innloggingen (se store.js). */
+    clearCache: () => request('POST', '/auth/clear-cache'),
     /** → { user, families, invites, canCreateFamily, dev } – invites: invitasjoner til meg som venter på svar */
     me: (options) => get('/me', null, options),
     /** → { family: { id, name, role } } */

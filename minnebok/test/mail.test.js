@@ -103,6 +103,16 @@ test('invitasjonen sier hvem som inviterte, til hvilken minnebok, og hvordan en 
   assert.ok(ask.html.includes('Trykk «Bli med» i appen') && ask.html.includes('Ingenting skjer før du selv sier ja.'));
   assert.doesNotMatch(ask.text + ask.html, /før du selv logger inn/);
 
+  // Med lukket registrering legges den som alt har bruker, til med en gang: e-posten sier at
+  // hen er med, og hvordan en går ut igjen – ikke at ingenting skjer.
+  const added = inviteMail({ inviterName: 'Kari Hansen', familyName: 'Familien Hansen', origin: ORIGIN, added: true });
+  assert.equal(added.subject, 'Kari Hansen har lagt deg til i minneboka «Familien Hansen»');
+  assert.ok(added.text.includes('Kari Hansen har lagt deg til i minneboka «Familien Hansen»'));
+  assert.ok(added.html.includes('<strong>Kari Hansen</strong> har lagt deg til i minneboka'));
+  assert.match(added.text, /Vil du ikke være med\? Da kan du forlate minneboka under «Familie» i appen\./);
+  assert.ok(added.html.includes('Da kan du forlate minneboka under «Familie» i appen.'));
+  assert.doesNotMatch(added.text + added.html, /Ingenting skjer|se bort fra denne e-posten|Bli med/);
+
   // En bruker som ennå ikke har skrevet inn navnet sitt.
   const anonymous = inviteMail({ inviterName: '', familyName: 'Hansen', origin: ORIGIN });
   assert.equal(anonymous.subject, 'Noen i familien har invitert deg til minneboka «Hansen»');

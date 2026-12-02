@@ -111,9 +111,13 @@ export function restoreQuestion({ name, self, at, replaced, lost }, now = Date.n
   };
 }
 
-/** Én setning om flettingen: hvem, og at ingenting er borte (eller hva som ikke kom med). */
-export function mergeMessage({ name, self, lost }) {
+/**
+ * Én setning om flettingen: hvem, og at ingenting er borte (eller hva som ikke kom med).
+ * dropped: mitt nye forslag ble ikke brukt (den andre versjonen ble beholdt) – «Angre» henter det.
+ */
+export function mergeMessage({ name, self, lost, dropped = false }) {
   const who = self ? 'Boka ble også endret i et annet vindu' : `${name} endret boka mens du jobbet`;
+  if (dropped) return `${who}, og det nye forslaget ditt ble ikke brukt. Trykk «Angre» for å hente det fram igjen.`;
   if (lost > 0) return `${who}, så ${lost === 1 ? 'én av endringene dine' : `${lost} av endringene dine`} kunne ikke flettes inn.`;
   return `${who} – begge endringene er tatt vare på.`;
 }
@@ -137,7 +141,7 @@ export function Banners({ ed }) {
     out.push(html`
       <${Banner}
         key="notice"
-        tone=${state.notice.lost > 0 ? 'warn' : 'info'}
+        tone=${state.notice.lost > 0 || state.notice.dropped ? 'warn' : 'info'}
         icon="users"
         class="ed-notice"
         action=${html`<${IconButton} icon="x" size="sm" label="Lukk beskjeden" onClick=${() => ed.session.dismissNotice()} />`}

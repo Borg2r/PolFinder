@@ -7,14 +7,17 @@ import { DESKTOP, MOBILE } from './helpers.js';
 /**
  * En mellomtjener foran testtjeneren. Med den kan testen late som det kommer en ny utgave
  * av appen (sw.js får en annen BUILD), og la nettet svikte for utvalgte filer – uten å
- * røre filene i web/.
+ * røre filene i web/. Arbeideren kjører her som i Safari 15 (iOS 15), som appen skal virke
+ * i: uten AbortSignal.timeout og AbortSignal.any.
  *   control.build: ny utgave i sw.js (null: som tjeneren sender den)
+ *   control.mark: en kommentar som legges til siden og alle modulene (utenom sw.js), som
+ *                 om filene var byttet ut – eller null
  *   control.fail(path): 'drop' (forbindelsen brytes), 'stall' (svaret kommer aldri),
  *                       et statustall, eller null
  */
 async function startProxy(target) {
   const upstream = new URL(target);
-  const control = { build: null, fail: null };
+  const control = { build: null, mark: null, fail: null };
   const server = createServer((req, res) => {
     const path = new URL(req.url, upstream).pathname;
     const failure = control.fail?.(path) ?? null;
@@ -28,9 +31,14 @@ async function startProxy(target) {
       res.end('Finnes ikke her.\n'.repeat(4000));
       return;
     }
-    const rewrite = path === '/sw.js' && control.build !== null;
+    const worker = path === '/sw.js';
+    const mark = control.mark !== null && (path === '/' || (path.endsWith('.js') && !worker));
+    const rewrite = worker || mark;
     const headers = { ...req.headers, host: upstream.host };
-    if (rewrite) delete headers['if-none-match'];
+    if (rewrite) {
+      delete headers['if-none-match'];
+      delete headers['if-modified-since'];
+    }
     const forward = httpRequest({ hostname: upstream.hostname, port: upstream.port, method: req.method, path: req.url, headers }, (answer) => {
       if (!rewrite) {
         res.writeHead(answer.statusCode, answer.headers);
@@ -40,7 +48,11 @@ async function startProxy(target) {
       const chunks = [];
       answer.on('data', (chunk) => chunks.push(chunk));
       answer.on('end', () => {
-        const body = Buffer.from(Buffer.concat(chunks).toString('utf8').replace(/const BUILD = '[^']*';/, `const BUILD = '${control.build}';`));
+        let text = Buffer.concat(chunks).toString('utf8');
+        if (worker) text = `delete AbortSignal.timeout;\ndelete AbortSignal.any;\n${text}`;
+        if (worker && control.build !== null) text = text.replace(/const BUILD = '[^']*';/, `const BUILD = '${control.build}';`);
+        if (mark) text += path === '/' ? `\n<!-- ${control.mark} -->\n` : `\n// ${control.mark}\n`;
+        const body = Buffer.from(text);
         const { 'content-length': _length, etag: _etag, ...rest } = answer.headers;
         res.writeHead(answer.statusCode, { ...rest, 'content-length': String(body.length) });
         res.end(body);
@@ -162,7 +174,10 @@ export default async function ({ check, startE2E }) {
     try {
       const device = await e2e.newPage({ viewport: MOBILE, cookie: user.cookie });
       await device.page.goto(`${proxy.url}/`, { waitUntil: 'networkidle' });
-      await device.page.waitForFunction(() => Boolean(navigator.serviceWorker.controller), null, { timeout: 15_000 });
+      const installed = await device.page
+        .waitForFunction(() => Boolean(navigator.serviceWorker.controller), null, { timeout: 15_000 })
+        .then(() => true, () => false);
+      check('tjenestearbeideren installeres også uten AbortSignal.timeout (Safari 15)', installed);
       const before = await cacheSizes(device.page);
       const [oldCache] = Object.keys(before);
       proxy.control.build = 'feedface0e2e0001';
@@ -184,6 +199,34 @@ export default async function ({ check, startE2E }) {
           `${state}; før ${JSON.stringify(before)}, etter ${JSON.stringify(after)}`,
         );
       }
+      // Tjeneren sender nye filer, men den gamle arbeideren står. Et vanlig besøk med nett
+      // skal ikke legge noe av det nye inn i det gamle lageret: da ville appen uten nett fått
+      // ny index.html og nye moduler ved siden av gamle. (sw.js er den samme her, så besøket
+      // ikke starter en ny installasjon.)
+      proxy.control.build = null;
+      proxy.control.mark = 'ny utgave';
+      const visit = await device.context.newPage();
+      const visited = await visit.goto(`${proxy.url}/`, { waitUntil: 'networkidle' });
+      const visitedFresh = await visited.text().then((text) => text.includes('ny utgave'), () => 'ukjent');
+      await visit.close();
+      proxy.control.mark = null;
+      proxy.control.build = 'feedface0e2e0001';
+      const mixed = await device.page.evaluate(async (name) => {
+        const cache = await caches.open(name);
+        const found = [];
+        for (const request of await cache.keys()) {
+          const path = new URL(request.url).pathname;
+          if (path !== '/' && !path.endsWith('.js')) continue;
+          if ((await (await cache.match(request)).text()).includes('ny utgave')) found.push(path);
+        }
+        return found;
+      }, oldCache);
+      check(
+        'et besøk med nett mens den gamle arbeideren står, blander ikke nye filer inn i det gamle lageret',
+        mixed.length === 0 && JSON.stringify(await cacheSizes(device.page)) === JSON.stringify(before),
+        `${visitedFresh}; ${mixed.length} nye: ${mixed.slice(0, 4).join(', ')}`,
+      );
+
       await device.context.setOffline(true);
       await device.page.goto(`${proxy.url}/`, { waitUntil: 'load' }).catch(() => {});
       const offlineAfter = await device.page

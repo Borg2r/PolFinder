@@ -460,6 +460,21 @@ test('logg ut avslutter denne enheten, logg ut overalt avslutter alle', async (t
   assert.equal((await live.get('/api/me')).status, 200);
 });
 
+test('tømming av mellomlageret etter et 401 rører verken kjeksen eller innloggingen', async (t) => {
+  const app = await start(t);
+  // Svaret på 401 kan komme etter at brukeren har logget inn på nytt i en annen fane: da
+  // har nettleseren alt den nye kjeksen, og den skal virke videre.
+  const { client } = await signIn(app, KARI);
+  for (const who of [client, app.anon]) {
+    const res = await who.post('/api/auth/clear-cache');
+    assert.equal(res.status, 204);
+    assert.equal(res.headers.get('clear-site-data'), '"cache"');
+    assert.equal(res.headers.get('set-cookie'), null, 'ingen kjeks settes eller slettes');
+  }
+  assert.equal((await client.get('/api/me')).status, 200, 'innloggingen virker fortsatt');
+  assert.equal(app.db.get('SELECT COUNT(*) AS n FROM sessions').n, 1);
+});
+
 test('ny innlogging i samme nettleser erstatter den gamle', async (t) => {
   const app = await start(t, { SIGNUP_MODE: 'open' });
   const { client } = await signIn(app, KARI);

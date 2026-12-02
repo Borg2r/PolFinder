@@ -83,21 +83,29 @@ async function storeApp(cache) {
   const seen = new Set();
   const queue = [...ROOTS];
   const visit = async (path) => {
-    // no-cache: spør tjeneren (med ETag), så det som lagres er den gjeldende utgaven.
-    // Tidsgrensa gjelder hele svaret, også mens innholdet leses.
-    const response = await fetch(path, { cache: 'no-cache', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-    if (!response.ok || response.type !== 'basic') {
-      // Svaret leses ikke, men må lukkes. Ellers holder det på forbindelsen, og etter noen
-      // få slike står resten av hentingene i kø for alltid.
-      if (response.body) await response.body.cancel().catch(() => {});
-      throw new Error(`Fikk ikke lagret ${path}: ${response.status}`);
-    }
-    const type = response.headers.get('content-type') ?? '';
-    const readable = /html|css|javascript|manifest|json/.test(type);
-    const text = readable ? await response.clone().text() : '';
-    await cache.put(path, response);
-    for (const next of references(text, path, type)) {
-      if (!seen.has(next)) queue.push(next);
+    // Tidsgrensa gjelder hele svaret, også mens innholdet leses. AbortController og en
+    // vanlig tidtaker, ikke AbortSignal.timeout(): den finnes først fra Safari 16, og på
+    // iOS 15 ville kallet kastet en feil – og ingen installasjon noensinne lykkes.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+    try {
+      // no-cache: spør tjeneren (med ETag), så det som lagres er den gjeldende utgaven.
+      const response = await fetch(path, { cache: 'no-cache', signal: controller.signal });
+      if (!response.ok || response.type !== 'basic') {
+        // Svaret leses ikke, men må lukkes. Ellers holder det på forbindelsen, og etter noen
+        // få slike står resten av hentingene i kø for alltid.
+        if (response.body) await response.body.cancel().catch(() => {});
+        throw new Error(`Fikk ikke lagret ${path}: ${response.status}`);
+      }
+      const type = response.headers.get('content-type') ?? '';
+      const readable = /html|css|javascript|manifest|json/.test(type);
+      const text = readable ? await response.clone().text() : '';
+      await cache.put(path, response);
+      for (const next of references(text, path, type)) {
+        if (!seen.has(next)) queue.push(next);
+      }
+    } finally {
+      clearTimeout(timer);
     }
   };
   while (queue.length > 0) {
@@ -117,7 +125,8 @@ async function storeApp(cache) {
 
 // Lageret er komplett før arbeideren tar over, og hver utgave har sitt eget. Filene endrer
 // seg ikke innenfor en utgave, så det trengs ingen lagring på nytt senere: en ny utgave
-// kommer med en ny arbeider.
+// kommer med en ny arbeider. (Svar fra nettet legges bare inn der lageret mangler noe – se
+// «Svar».)
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
@@ -150,6 +159,11 @@ self.addEventListener('activate', (event) => {
 const isHtml = (response) => (response.headers.get('content-type') ?? '').startsWith('text/html');
 const usable = (response) => response.ok && response.type === 'basic';
 
+// Et svar fra nettet skrives aldri over det som alt ligger i lageret. Feiler en oppdatering,
+// står den gamle arbeideren mens tjeneren alt sender den nye utgaven – og ett vanlig besøk
+// ville da fylt det gamle lageret med nye filer, ved siden av gamle som ikke ble hentet.
+// Uten nett fikk appen så en blanding av utgaver (se øverst). Bare det som mangler, legges inn.
+
 /**
  * En side i appen (/, /bok/123 …). Nettet først; svarer det ikke innen noen sekunder,
  * eller svarer det med en feil (502 mens tjeneren starter på nytt), vises den lagrede appen.
@@ -162,12 +176,12 @@ async function respondToPage(event) {
   const network = fetch(request).then((response) => {
     // Bare HTML er appen. En lenke rett til /icons/icon.svg er også en «sidevisning», og
     // skal ikke ta plassen til index.html i lageret.
-    if (usable(response) && isHtml(response)) event.waitUntil(cache.put('/', response.clone()));
+    if (!cached && usable(response) && isHtml(response)) event.waitUntil(cache.put('/', response.clone()));
     return response;
   });
   if (!cached) return network;
 
-  // La nettforespørselen leve videre selv om vi svarer fra lageret: den fornyer kopien.
+  // La nettforespørselen bli ferdig selv om vi svarer fra lageret.
   event.waitUntil(network.catch(() => {}));
   return new Promise((resolve) => {
     let answered = false;
@@ -200,7 +214,7 @@ async function respondToFile(event) {
   try {
     const response = await fetch(request);
     if (usable(response)) {
-      event.waitUntil(cache.put(request, response.clone()));
+      if (!cached) event.waitUntil(cache.put(request, response.clone()));
       return response;
     }
     // Tjeneren svikter (5xx): den lagrede kopien er bedre enn en app som ikke starter.

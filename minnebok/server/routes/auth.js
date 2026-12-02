@@ -293,6 +293,12 @@ export default function register(router, services) {
     return loggedOut();
   });
 
+  // Appen fikk 401: innloggingen er avsluttet et annet sted. Da skal nettleseren tømme
+  // mellomlageret – men denne ruta leser ingen kjeks og rører ingen. Svaret på 401 kan være
+  // sent: kom det etter at brukeren logget inn på nytt i en annen fane, ville en vanlig
+  // utlogging her ha avsluttet den nye innloggingen og slettet kjeksen dens.
+  router.post('/api/auth/clear-cache', { access: 'public' }, () => empty({ 'clear-site-data': '"cache"' }));
+
   // «Logg ut overalt»: for den som har mistet en telefon eller logget inn på en lånt maskin.
   // Uten gyldig innlogging her vet vi ikke hvem det gjelder: da logges bare denne ut.
   router.post('/api/auth/logout-all', { access: 'public' }, (ctx) => {

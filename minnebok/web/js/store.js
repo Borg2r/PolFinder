@@ -106,17 +106,41 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
     store.set({ ...INITIAL_STATE, status: 'anon', online: store.get().online });
   }
 
+  // Sjekken under, mens den pågår. Flere 401 på rad gir bare én.
+  let ending = null;
+
   /**
    * Tjeneren svarte 401: innloggingen er utløpt, eller avsluttet med «Logg ut alle enheter»
-   * fra en annen enhet. Da ber vi tjeneren logge ut her også, som når brukeren trykker
-   * «Logg ut»: svaret ber nettleseren tømme mellomlageret, så familiens bilder ikke blir
-   * liggende på en lånt maskin. Det krever ingen gyldig innlogging. (Minner som ikke er
-   * sendt, blir liggende: de sendes når den samme personen logger inn igjen.)
+   * fra en annen enhet. Da ber vi nettleseren tømme mellomlageret, så familiens bilder ikke
+   * blir liggende på en lånt maskin. (Minner som ikke er sendt, blir liggende: de sendes
+   * når den samme personen logger inn igjen.)
+   *
+   * Men svaret kan være sent: forespørselen gikk med den gamle kjeksen, og i mellomtiden
+   * har brukeren logget inn på nytt i en annen fane (eller i appen på hjemskjermen, som
+   * deler kjeks med nettleseren). Derfor spør vi først hvem kjeksen gjelder nå. Gjelder den
+   * fortsatt samme person, var svaret gammelt, og ingenting skal logges ut. Det som tømmer
+   * mellomlageret, rører verken kjeksen eller innloggingen – en vanlig utlogging her ville
+   * avsluttet den nye innloggingen.
    */
   function sessionEnded() {
-    const wasSignedIn = Boolean(store.get().user);
-    becomeAnon();
-    if (wasSignedIn) api.logout?.().catch(() => {});
+    if (ending) return;
+    const user = store.get().user;
+    if (!user) {
+      becomeAnon();
+      return;
+    }
+    ending = (async () => {
+      // Et 401 på dette spørsmålet kommer hit igjen, men stopper på `ending` over.
+      const me = await api.me().catch(() => null);
+      if (me?.user?.id === user.id && store.get().user?.id === user.id) {
+        await loadSession();
+        return;
+      }
+      becomeAnon();
+      api.clearCache?.().catch(() => {});
+    })().finally(() => {
+      ending = null;
+    });
   }
 
   function saveSnapshot(state) {

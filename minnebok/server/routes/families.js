@@ -186,8 +186,9 @@ export default function register(router, services) {
   /**
    * Sender invitasjonen på e-post. Returnerer om den ble sendt – aldri en feil: at
    * e-posten uteblir skal ikke velte invitasjonen, som allerede er lagret.
+   * @param {{ added?: boolean }} [options] added: personen er alt lagt til (se inviteMail)
    */
-  async function sendInviteMail(ctx, email) {
+  async function sendInviteMail(ctx, email, { added = false } = {}) {
     const masked = maskEmail(email);
     if (
       limiter.exceeded('invite_mail_family', ctx.family.id, MAIL_PER_FAMILY) ||
@@ -217,6 +218,7 @@ export default function register(router, services) {
         familyName: ctx.family.name,
         origin: config.origin,
         askFirst: config.signupMode === 'open',
+        added,
       });
       await services.mail.send({ to: email, ...message });
       return true;
@@ -399,7 +401,7 @@ export default function register(router, services) {
         );
         db.run('DELETE FROM invites WHERE family_id = ? AND email = ?', familyId, email);
         const member = memberToApi(findMember(familyId, user.id), ctx.user.id, true);
-        return { status: 200, body: { member }, wantsMail: sendMail !== false };
+        return { status: 200, body: { member }, wantsMail: sendMail !== false, added: true };
       }
 
       // Allerede invitert: rollen (og navnet, om det er med) rettes. Ny e-post sendes bare
@@ -439,7 +441,7 @@ export default function register(router, services) {
       return { status: 201, body: { invite }, wantsMail: sendMail !== false };
     });
 
-    const mailSent = outcome.wantsMail ? await sendInviteMail(ctx, email) : false;
+    const mailSent = outcome.wantsMail ? await sendInviteMail(ctx, email, { added: outcome.added === true }) : false;
     return json({ ...outcome.body, mailSent }, outcome.status);
   });
 
