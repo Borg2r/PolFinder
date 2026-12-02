@@ -575,6 +575,29 @@ export default async function ({ check, startE2E }) {
     check('etter ny innlogging er man tilbake på minnet – og blir der', pathOf(per.page) === `/minne/${perEntry.id}`, pathOf(per.page));
     forgive(/401|Unauthorized/, expiredFrom);
 
+    // Et gammelt 401: svaret sier «logg inn», men innloggingen gjelder (brukeren har logget inn
+    // på nytt i en annen fane). Appen bekrefter det, og arket lagrer på nytt av seg selv.
+    let staleEdit = true;
+    await per.page.route('**/api/families/*/entries/*', (route) => {
+      if (route.request().method() !== 'PUT' || !staleEdit) return route.continue();
+      staleEdit = false;
+      return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unauthorized', message: 'Du må logge inn.' } }) });
+    });
+    await per.page.getByRole('button', { name: 'Endre' }).click();
+    await perSheet.waitFor();
+    await perSheet.getByRole('textbox').first().fill('Lagret etter et gammelt 401');
+    e2e.app.clock.advance(1000);
+    await perSheet.getByRole('button', { name: 'Lagre' }).click();
+    const selfSaved = await perSheet.waitFor({ state: 'detached', timeout: 10_000 }).then(() => true, () => false);
+    await per.page.unroute('**/api/families/*/entries/*');
+    const afterStale = (await serverEntries()).find((entry) => entry.id === perEntry.id);
+    check(
+      'et gammelt 401 i arket: endringen lagres på nytt av seg selv, uten ny innlogging',
+      !staleEdit && selfSaved && afterStale?.text === 'Lagret etter et gammelt 401' && pathOf(per.page) === `/minne/${perEntry.id}`,
+      `${staleEdit} ${selfSaved} ${afterStale?.text} ${pathOf(per.page)}`,
+    );
+    await e2e.open(per.page, `/minne/${perEntry.id}`);
+
     // ---------- To som endrer det samme minnet ----------
 
     // Kari endrer notatet og barna mens Per har arket åpent. Pers tekst flettes inn i Karis

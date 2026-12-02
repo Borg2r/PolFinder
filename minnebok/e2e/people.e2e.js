@@ -586,6 +586,58 @@ export default async function ({ check, startE2E }) {
     const tabBUser = await tabB.evaluate(async () => (await import('/js/store.js')).store.get().user?.email ?? null);
     check('og fanen som fikk det sene svaret, er fortsatt innlogget', tabBUser === 'fetter@example.no' && pathOf(tabB) === '/', `${tabBUser} ${pathOf(tabB)}`);
 
+    // Det samme når det sene svaret går til utboksen. Den stopper ved et 401 til brukeren er
+    // innlogget igjen – og viser det seg at svaret var gammelt, skal den fortsette av seg
+    // selv, ikke vente til siden lastes på nytt.
+    const savedTexts = () => e2e.app.db.all('SELECT text FROM entries WHERE family_id = ?', fetterFamily.id).map((row) => row.text);
+    async function captureQuote(text) {
+      await tabB.locator('.bar .capture-btn').click();
+      await tabB.getByRole('dialog', { name: 'Nytt minne' }).getByRole('button', { name: 'Sitat' }).click();
+      const sheet = tabB.getByRole('dialog', { name: 'Nytt sitat' });
+      await sheet.waitFor();
+      await tabB.keyboard.type(text);
+      await sheet.getByRole('button', { name: 'Lagre' }).click();
+      await sheet.waitFor({ state: 'detached' });
+    }
+    e2e.app.clock.advance(2 * 60_000);
+    await tabB.evaluate(() => fetch('/api/auth/logout-all', { method: 'POST' }));
+    let outboxAnswered;
+    let outboxRelease;
+    const outboxStatus = new Promise((resolve) => (outboxAnswered = resolve));
+    const outboxHeld = new Promise((resolve) => (outboxRelease = resolve));
+    let firstPut = true;
+    await tabB.route('**/api/families/*/entries/*', async (route) => {
+      if (route.request().method() !== 'PUT' || !firstPut) return route.continue();
+      firstPut = false;
+      const response = await route.fetch();
+      outboxAnswered(response.status());
+      await outboxHeld;
+      await route.fulfill({ response });
+    });
+    await captureQuote('Første sitat fra fane B');
+    const putAnswer = await outboxStatus;
+    await e2e.open(tabA, '/');
+    await tabA.waitForURL('**/logg-inn');
+    await tabA.getByLabel('Engangskode').fill(await requestCode(tabA, 'fetter@example.no'));
+    await tabA.locator('#app-shell[data-route="timeline"]').waitFor({ timeout: 10_000 });
+    // Fanen som logget inn, lukkes: ellers kunne dens utboks ha sendt det som venter.
+    await tabA.close();
+    const confirmedProbe = tabB.waitForResponse((response) => response.url().endsWith('/api/me'), { timeout: 10_000 }).catch(() => null);
+    outboxRelease();
+    await confirmedProbe;
+    await captureQuote('Andre sitat fra fane B');
+    let sent = [];
+    for (let i = 0; i < 40 && sent.length < 2; i += 1) {
+      await settle(tabB, 250);
+      sent = savedTexts();
+    }
+    const paused = await tabB.evaluate(async () => (await import('/js/capture/pending.js')).outbox.isPaused());
+    check(
+      'og utboksen som fikk det sene svaret, sender det som venter uten at siden lastes på nytt',
+      putAnswer === 401 && sent.includes('Første sitat fra fane B') && sent.includes('Andre sitat fra fane B') && !paused,
+      `${putAnswer} ${sent.join(' / ')} pauset=${paused}`,
+    );
+
     check('ingen feil i nettleseren', e2e.problems.length === 0, e2e.problems.slice(0, 5).join(' | '));
   } finally {
     await e2e.close();

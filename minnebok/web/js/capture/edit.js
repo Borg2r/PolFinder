@@ -17,7 +17,7 @@ import { openSheet } from '../components/overlays.js';
 import { entryBody, entryCache, mergeEdit } from '../lib/entries.js';
 import { useUid } from '../lib/hooks.js';
 import { html, useEffect, useRef, useState } from '../lib/ui.js';
-import { store } from '../store.js';
+import { store, useStore } from '../store.js';
 import { EntryFields, useEntryForm } from './form.js';
 import { GuardedSheet } from './guarded-sheet.js';
 import { VARIANTS } from './outbox.js';
@@ -63,6 +63,16 @@ function EditEntrySheet({ entry, close }) {
     },
     [],
   );
+  // Et 401 kan være gammelt: forespørselen gikk med en innlogging som er avsluttet, men
+  // brukeren har logget inn på nytt i en annen fane. Da bekrefter appen innloggingen (se
+  // sessionEnded i store.js), og endringen lagres på nytt – uten at brukeren må gjøre noe.
+  const authFailed = useRef(false);
+  const confirmed = useStore((state) => state.sessionConfirmed);
+  useEffect(() => {
+    if (!authFailed.current) return;
+    authFailed.current = false;
+    save();
+  }, [confirmed]);
 
   /** Tar imot en nyere versjon fra tjeneren. Det brukeren har sagt ja til, gjaldt den forrige. */
   function learn(current) {
@@ -117,7 +127,9 @@ function EditEntrySheet({ entry, close }) {
     } catch (failure) {
       if (!alive.current) return;
       // Økta gikk ut midt i: arket blir stående over innloggingen (se closeAllSheets), så
-      // teksten ikke forsvinner. Si hva som skjedde, og hva som kan gjøres.
+      // teksten ikke forsvinner. Si hva som skjedde, og hva som kan gjøres. (Var svaret
+      // gammelt, prøves det igjen av seg selv – se over.)
+      authFailed.current = failure?.code === 'unauthorized';
       setError(
         failure?.code === 'unauthorized'
           ? 'Du er blitt logget ut, så endringen er ikke lagret. Kopier teksten om du vil ta vare på den, lukk arket og logg inn igjen.'

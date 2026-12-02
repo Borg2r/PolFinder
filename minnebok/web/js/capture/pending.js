@@ -51,16 +51,21 @@ export function startOutbox() {
   const userOf = (state) => (state.status === 'ready' ? (state.user?.id ?? null) : null);
   let lastUser = userOf(store.get());
   let lastOnline = store.get().online;
+  let lastConfirmed = store.get().sessionConfirmed;
   store.subscribe((state) => {
     const user = userOf(state);
-    // Innlogget (igjen): køen kan ha stått på vent etter et 401.
-    if (user && user !== lastUser) outbox.resume();
+    // Innlogget (igjen), eller et 401 viste seg å være gammelt (se sessionEnded i store.js):
+    // køen kan ha stått på vent etter et 401. Bare disse to sier at innloggingen gjelder –
+    // å fortsette fordi noen er innlogget og køen står, ville ved en ekte utløpt innlogging
+    // gitt nye 401 i ring før fanen rekker å bli logget ut.
+    if (user && (user !== lastUser || state.sessionConfirmed !== lastConfirmed)) outbox.resume();
     // Utlogget: det som er hentet av minner skal ikke bli liggende i minnet.
     if (!user && lastUser) entryCache.clear();
     // Et kall til tjeneren gikk nettopp bra etter at vi trodde nettet var borte.
     if (state.online && !lastOnline) outbox.kick();
     lastUser = user;
     lastOnline = state.online;
+    lastConfirmed = state.sessionConfirmed;
   });
 
   outbox.kick();

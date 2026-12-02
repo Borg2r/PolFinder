@@ -9,6 +9,7 @@ import { validateDoc } from '../shared/book/model.js';
 import { apply, applyAll } from '../shared/book/ops.js';
 import { canRedo, canUndo, commit, COALESCE_MS, createHistory, MAX_STEPS, redo, undo } from '../web/js/book/editor/history.js';
 import { bookPatch, merge3, sameItem } from '../web/js/book/editor/merge.js';
+import { suggest } from '../shared/book/suggest.js';
 import { makeBook, mulberry32, opGenerator } from './book-fixtures.js';
 
 /** Bruker n tilfeldige (gyldige og ugyldige) operasjoner. */
@@ -671,6 +672,120 @@ test('går brukeren fra spørsmålet og redigerer videre uten at det blir lagret
   storageQuota = Infinity;
   const kept = readPending('B9', ctx.server, 'kari');
   assert.ok(kept?.ask && hasBoth(kept.doc), 'ingen av kopiene er borte');
+});
+
+test('to kopier som ikke lar seg slå sammen uten tap, spørres om hver for seg – den nyeste først', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 });
+  const HOUR = 60 * 60 * 1000;
+  const { doc: v1, ctx } = makeBook(30, 5);
+  const offerKeyB12 = 'minnebok:book:B12:offer:kari';
+  const pendingKeyB12 = 'minnebok:book:B12:pending:kari';
+  const target = v1.pages.slice(1, -1).find((page) => page.items.some((item) => item?.mediaId));
+  const slot = target.items.findIndex((item) => item?.mediaId);
+  const caption = (doc) => doc.pages.find((page) => page.id === target.id)?.items[slot]?.text ?? null;
+  // «Nytt forslag» gir alle sidene nye ID-er (frøet er med i dem).
+  function suggestion(doc) {
+    const seed = doc.options.seed + 1;
+    return apply(doc, { type: 'setPages', pages: suggest({ ...doc, options: { ...doc.options, seed } }, ctx).pages, seed });
+  }
+  const older = { forslag: suggestion, sletting: (doc) => apply(doc, { type: 'deletePage', pageId: target.id }) };
+
+  /**
+   * Kari laget et nytt forslag (eller slettet en side) som aldri ble lagret. Ola har lagret
+   * siden. Kari går fra spørsmålet, mister nettet og skriver en bildetekst på en side i den
+   * lagrede boka. To dager senere lagrer Ola igjen.
+   */
+  async function twoCopies(kind) {
+    memoryStorage.clear();
+    const kari = older[kind](v1);
+    localStorage.setItem(pendingKeyB12, JSON.stringify({ baseVersion: 1, base: v1, mine: kari, at: Date.now() - 25 * HOUR, userId: 'kari' }));
+    const server = { id: 'B12', version: 7, doc: apply(v1, { type: 'setBook', patch: { title: 'Olas tittel' } }), updatedBy: { id: 'ola', name: 'Ola' } };
+    const net = { online: true };
+    const api = {
+      putBook: async (f, b, { doc }) => {
+        if (!net.online) throw offline();
+        server.version += 1;
+        server.doc = doc;
+        return { book: { version: server.version } };
+      },
+      book: async () => ({ book: server }),
+    };
+    const first = new EditorSession({ api, familyId: 'F', book: { ...server }, userId: 'kari', askRestore: async () => 'later' });
+    await settle(t, 0);
+    net.online = false;
+    first.apply([{ type: 'setText', pageId: target.id, slot, text: 'Karis bildetekst' }]);
+    const newerAt = Date.now();
+    await settle(t, 2000);
+    first.dispose();
+    await settle(t, 5000);
+    t.mock.timers.tick(48 * HOUR);
+    server.doc = apply(server.doc, { type: 'setBook', patch: { theme: 'natt' } });
+    server.version = 9;
+    net.online = true;
+    return { server, api, kari, newerAt };
+  }
+  const open = ({ server, api }, answers, asked = []) =>
+    new EditorSession({ api, familyId: 'F', book: { ...server }, userId: 'kari', askRestore: async (info) => (asked.push(info), answers[asked.length - 1] ?? 'later') });
+  const waiting = () => JSON.parse(localStorage.getItem(offerKeyB12) ?? '[]');
+
+  for (const kind of Object.keys(older)) {
+    // «Hent fram mine» på den nyeste: bildeteksten kommer med og lagres. Den eldste spørres det om for seg.
+    let ctx2 = await twoCopies(kind);
+    let asked = [];
+    let session = open(ctx2, ['mine', 'theirs'], asked);
+    await settle(t, 0);
+    assert.equal(asked.length, 2, `spurt om hver kopi (${kind})`);
+    assert.ok(asked[0].at >= ctx2.newerAt && asked[1].at < ctx2.newerAt, `den nyeste først (${kind})`);
+    assert.equal(asked[0].lost, 0);
+    assert.equal(asked[0].replaced, false);
+    assert.equal(asked[1].replaced, kind === 'forslag', `den eldste er et nytt forslag (${kind})`);
+    assert.equal(caption(session.getState().doc), 'Karis bildetekst', `bildeteksten er hentet fram (${kind})`);
+    assert.equal(session.getState().doc.theme, 'natt', 'og Olas endring står');
+    await session.flush();
+    assert.equal(caption(ctx2.server.doc), 'Karis bildetekst', `og lagret (${kind})`);
+    assert.equal(ctx2.server.doc.options.seed, v1.options.seed, 'den eldste kopien er ikke tatt i bruk');
+    assert.equal(localStorage.getItem(offerKeyB12), null, 'begge er besvart');
+    session.dispose();
+
+    // «Behold boka slik den er» på den nyeste tar bare den bort: den eldste kan fortsatt hentes fram.
+    ctx2 = await twoCopies(kind);
+    asked = [];
+    session = open(ctx2, ['theirs', 'mine'], asked);
+    await settle(t, 0);
+    assert.equal(asked.length, 2);
+    const doc = session.getState().doc;
+    assert.equal(caption(doc), null, `bildeteksten er ikke med (${kind})`);
+    if (kind === 'forslag') assert.equal(doc.options.seed, ctx2.kari.options.seed, 'forslaget er hentet fram');
+    else assert.ok(!doc.pages.some((page) => page.id === target.id), 'siden er slettet');
+    assert.equal(localStorage.getItem(offerKeyB12), null);
+    session.dispose();
+
+    // Svarer brukeren bare på den første, venter den andre til neste gang.
+    ctx2 = await twoCopies(kind);
+    session = open(ctx2, ['mine', 'later']);
+    await settle(t, 0);
+    session.dispose();
+    assert.equal(waiting().length, 1, `den eldste venter fortsatt (${kind})`);
+    assert.equal(readPending('B12', ctx2.server, 'kari')?.ask, true);
+
+    // Går brukeren fra det første spørsmålet, venter begge – og den nyeste kommer først igjen.
+    ctx2 = await twoCopies(kind);
+    session = open(ctx2, ['later']);
+    await settle(t, 0);
+    session.dispose();
+    assert.equal(localStorage.getItem(pendingKeyB12), null);
+    assert.equal(waiting().length, 2, `begge venter (${kind})`);
+    assert.equal(caption(readPending('B12', ctx2.server, 'kari').doc), 'Karis bildetekst', 'den nyeste først');
+  }
+
+  // Begge hentet fram: det nye forslaget gjelder, og bildeteksten er ett «Angre» unna.
+  const ctx3 = await twoCopies('forslag');
+  const session = open(ctx3, ['mine', 'mine']);
+  await settle(t, 0);
+  assert.equal(session.getState().doc.options.seed, ctx3.kari.options.seed);
+  session.undo();
+  assert.equal(caption(session.getState().doc), 'Karis bildetekst', '«Angre» henter bildeteksten fram igjen');
+  session.dispose();
 });
 
 test('uten nett sendes det samme dokumentet igjen og igjen – men det speiles bare én gang', async (t) => {

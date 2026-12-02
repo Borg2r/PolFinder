@@ -97,11 +97,11 @@ export function sinceText(at, now = Date.now()) {
  */
 export function restoreQuestion({ name, self, at, replaced, lost }, now = Date.now()) {
   const since = self ? 'Boka er lagret fra et annet vindu siden.' : `${name} har endret boka siden.`;
+  // Et tap som er telt, skal alltid nevnes – også når kopien er et nytt forslag.
+  const missing = lost > 0 ? `${lost === 1 ? 'Én av endringene dine' : `${lost} av endringene dine`} passer ikke lenger inn.` : '';
   const what = replaced
-    ? 'Endringene dine er et nytt forslag for hele boka, og det vil erstatte sidene slik de er nå.'
-    : lost > 0
-      ? `${lost === 1 ? 'Én av endringene dine' : `${lost} av endringene dine`} passer ikke lenger inn.`
-      : 'Se over boka etterpå, så alt står slik du vil.';
+    ? `Endringene dine er et nytt forslag for hele boka, og det vil erstatte sidene slik de er nå.${missing ? ` ${missing}` : ''}`
+    : missing || 'Se over boka etterpå, så alt står slik du vil.';
   return {
     title: 'Hente fram endringer som ikke ble lagret?',
     text: `Du endret boka ${sinceText(at, now)}, men det ble ikke lagret. ${since} ${what}`,

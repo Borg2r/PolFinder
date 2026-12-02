@@ -321,6 +321,22 @@ export default async function ({ check, startE2E }) {
     await page.locator('.ed-top').getByRole('button', { name: 'Angre' }).click();
     book = await saved(page, book.version);
 
+    // Et gammelt 401: svaret sier «logg inn», men innloggingen gjelder (brukeren har logget inn
+    // på nytt i en annen fane). Appen bekrefter det, og lagringen prøves igjen av seg selv.
+    let staleSave = true;
+    await page.route('**/api/families/*/books/*', (route) => {
+      if (route.request().method() !== 'PUT' || !staleSave) return route.continue();
+      staleSave = false;
+      return route.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unauthorized', message: 'Du må logge inn.' } }) });
+    });
+    await page.locator('.ed-top').getByRole('button', { name: 'Gjør om' }).click();
+    book = await saved(page, book.version);
+    await page.unroute('**/api/families/*/books/*');
+    check('et gammelt 401 stopper ikke lagringen: den prøves igjen når innloggingen er bekreftet', !staleSave && book.doc.theme === 'varm' &&
+      (await page.locator('.ed-save').getAttribute('data-save')) === 'saved', `${staleSave} ${book.doc.theme}`);
+    await page.locator('.ed-top').getByRole('button', { name: 'Angre' }).click();
+    book = await saved(page, book.version);
+
     // ---------- Lagret selv om siden lastes på nytt med en gang ----------
 
     await goToPage(page, multiId);
@@ -395,6 +411,44 @@ export default async function ({ check, startE2E }) {
       (await question.count()) === 0 && (await leftOnDevice()).length === 0 && (await server()).doc.title === 'Sommerboka',
       (await leftOnDevice()).join(),
     );
+
+    // To kopier som ikke lot seg slå sammen uten tap, venter hver for seg (se session.js): det
+    // spørres om én om gangen, den nyeste først, og svaret gjelder bare den ene.
+    const offerKey = `minnebok:book:${bookId}:offer:${kari.user.user.id}`;
+    const onServer = (await server()).doc;
+    const spare = doc0.pages.slice(1, -1).find((pg) => pg.id !== multiId && indexIn(onServer, pg.id) >= 0)?.id;
+    const hour = 60 * 60 * 1000;
+    await e2e.open(page, '/boker');
+    await page.evaluate(
+      ([key, copies]) => localStorage.setItem(key, JSON.stringify(copies)),
+      [offerKey, [
+        { baseVersion: version0, base: doc0, mine: { ...doc0, title: 'Nyeste tittel' }, at: Date.now() - hour, userId: kari.user.user.id },
+        { baseVersion: version0, base: doc0, mine: { ...doc0, pages: doc0.pages.filter((pg) => pg.id !== spare) }, at: Date.now() - 26 * hour, userId: kari.user.user.id },
+      ]],
+    );
+    await e2e.open(page, `/bok/${bookId}`);
+    await question.waitFor({ timeout: 10_000 });
+    const firstText = await question.textContent();
+    await question.getByRole('button', { name: 'Hent fram mine' }).click();
+    // Det neste spørsmålet gjelder den eldste kopien.
+    const second = question.filter({ hasText: 'i går' });
+    const secondShown = await second.waitFor({ timeout: 5_000 }).then(() => true, () => false);
+    const secondText = await question.textContent();
+    await question.getByRole('button', { name: 'Behold boka slik den er' }).click();
+    await question.waitFor({ state: 'detached' });
+    book = await saved(page, (await server()).version);
+    check(
+      'to kopier som venter hver for seg: den nyeste spørres om først, og hvert svar gjelder bare den ene',
+      firstText.includes('for en time siden') && secondShown && book.doc.title === 'Nyeste tittel' &&
+        indexIn(book.doc, spare) >= 0 && (await leftOnDevice()).length === 0,
+      `${firstText} | ${secondText} | ${book.doc.title} | ${(await leftOnDevice()).join()}`,
+    );
+    // Et telt tap nevnes alltid – også når kopien er et nytt forslag for hele boka.
+    const replacedText = await page.evaluate(async () => {
+      const { restoreQuestion } = await import('/js/book/editor/chrome.js');
+      return restoreQuestion({ name: 'Ola', self: false, at: Date.now(), replaced: true, lost: 2 }).text;
+    });
+    check('spørsmålet om et nytt forslag sier også hva som ikke passer inn', replacedText.includes('nytt forslag') && replacedText.includes('2 av endringene dine passer ikke lenger inn.'), replacedText);
 
     // ---------- Et minne som har fått dato i et annet år ----------
 

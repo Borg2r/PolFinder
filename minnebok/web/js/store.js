@@ -39,6 +39,12 @@ export const INITIAL_STATE = Object.freeze({
   dev: false,
   canCreateFamily: false,
   online: true,
+  /**
+   * Telles opp når et 401 viste seg å være gammelt: innloggingen gjelder fortsatt for samme
+   * person (se sessionEnded). Det som stoppet opp ved 401-et, som utboksen, kan fortsette.
+   * Den nullstilles ikke ved utlogging, så en endring betyr alltid en ny bekreftelse.
+   */
+  sessionConfirmed: 0,
   /** Satt når første oppstart ikke nådde tjeneren og vi ikke har noe lagret å vise. */
   loadError: null,
 });
@@ -103,7 +109,8 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
   function becomeAnon() {
     familyRequest += 1;
     prefs.set(SNAPSHOT_KEY, null);
-    store.set({ ...INITIAL_STATE, status: 'anon', online: store.get().online });
+    const { online, sessionConfirmed } = store.get();
+    store.set({ ...INITIAL_STATE, status: 'anon', online, sessionConfirmed });
   }
 
   // Sjekken under, mens den pågår. Flere 401 på rad gir bare én.
@@ -133,8 +140,13 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
       // Et 401 på dette spørsmålet kommer hit igjen, men stopper på `ending` over.
       const me = await api.me().catch(() => null);
       if (me?.user?.id === user.id && store.get().user?.id === user.id) {
-        await loadSession();
-        return;
+        await load(true);
+        // Svaret var gammelt. Det som stoppet opp ved det, venter ellers til siden lastes på
+        // nytt – brukeren er jo fortsatt den samme, så ingenting annet sier fra.
+        if (store.get().user?.id === user.id) {
+          store.set({ sessionConfirmed: store.get().sessionConfirmed + 1 });
+          return;
+        }
       }
       becomeAnon();
       api.clearCache?.().catch(() => {});
@@ -192,19 +204,29 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
   }
 
   /**
+   * Et 401 til load: var noen innlogget, har sessionEnded alt begynt å sjekke om svaret var
+   * gammelt, og da er det den som avgjør om fanen logges ut – å gjøre det her med en gang
+   * ville logget ut en innlogging sjekken nettopp har funnet gyldig. Ellers (ingen var
+   * innlogget, eller kallet kommer fra sjekken selv, som alt har fått ja) gjelder svaret.
+   */
+  function unauthorized(checked) {
+    if (!ending || checked) becomeAnon();
+    return store.get();
+  }
+
+  /**
    * Spør tjeneren hvem vi er, og henter den valgte familien. Kalles ved oppstart og
    * etter innlogging, og når lista over familier kan ha endret seg.
+   * @param {boolean} [checked] fra sessionEnded, rett etter at innloggingen er bekreftet
    * @returns {Promise<object>} tilstanden etterpå
    */
-  async function loadSession() {
+  async function load(checked = false) {
     let me;
     try {
       me = await api.me();
     } catch (error) {
-      // 401 har allerede gjort oss utlogget (se configure under) – men gjør det
-      // også her, så rekkefølgen aldri spiller noen rolle.
-      if (error?.code === 'unauthorized') becomeAnon();
-      else if (store.get().status === 'loading') store.set({ loadError: error });
+      if (error?.code === 'unauthorized') return unauthorized(checked);
+      if (store.get().status === 'loading') store.set({ loadError: error });
       return store.get();
     }
 
@@ -234,10 +256,7 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
     try {
       detail = await api.family(familyId);
     } catch (error) {
-      if (error?.code === 'unauthorized') {
-        becomeAnon();
-        return store.get();
-      }
+      if (error?.code === 'unauthorized') return unauthorized(checked);
       // Uten nett akkurat nå: har vi familien fra før, bruker vi den. Ellers kan vi
       // ikke vise noe fornuftig ennå.
       if (!sameFamily && store.get().status === 'loading') {
@@ -269,7 +288,7 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
     } catch (error) {
       // Familien er slettet, eller vi er ikke lenger med: finn ut hva som er igjen.
       if (error?.status === 404) {
-        await loadSession();
+        await load();
         return null;
       }
       throw error;
@@ -307,7 +326,7 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
    */
   async function acceptInvite(id) {
     const { family } = await api.acceptInvite(id);
-    await loadSession();
+    await load();
     await selectFamily(family.id);
     return family;
   }
@@ -347,7 +366,7 @@ export function createSession({ store, api, prefs = { get: getPref, set: setPref
 
   return {
     restoreSnapshot,
-    loadSession,
+    loadSession: () => load(),
     refreshFamily,
     selectFamily,
     acceptInvite,

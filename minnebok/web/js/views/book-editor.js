@@ -18,7 +18,7 @@ import { Button } from '../components/button.js';
 import { EmptyState, Spinner } from '../components/feedback.js';
 import { ask, confirm, toast } from '../components/overlays.js';
 import { useMediaQuery } from '../lib/hooks.js';
-import { html, useEffect, useMemo } from '../lib/ui.js';
+import { html, useEffect, useMemo, useRef } from '../lib/ui.js';
 import { canEdit, useStore } from '../store.js';
 
 /** Fra denne bredden får editoren tre felt: sidelista, oppslaget og verktøyene. */
@@ -48,6 +48,16 @@ function Editor({ book, ctx, familyId, userId, editable, desktop, initialIndex }
     if (session.getState().restored) toast('Endringer som ikke var lagret sist, er hentet fram igjen.');
     return () => session.dispose?.();
   }, []);
+  // Et 401 som viste seg å være gammelt (se sessionEnded i store.js): lagringen stoppet på
+  // det, men brukeren er fortsatt innlogget. Prøv igjen, i stedet for å bli stående med
+  // «Du må logge inn» til brukeren trykker «Prøv igjen».
+  const confirmed = useStore((state) => state.sessionConfirmed);
+  const seenConfirmed = useRef(confirmed);
+  useEffect(() => {
+    if (confirmed === seenConfirmed.current) return;
+    seenConfirmed.current = confirmed;
+    if (session.getState().save === 'error') session.retry?.();
+  }, [confirmed]);
 
   const ed = useEditor({ session, ctx, readOnly: !editable, initialIndex, desktop, familyId, bookId: book.id });
 

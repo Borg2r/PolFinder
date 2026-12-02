@@ -40,9 +40,9 @@ const ASK_AFTER_MS = 24 * 60 * 60 * 1000;
 // Kopien hører til den som skrev den. Logger en annen inn på samme enhet (etter at den
 // første ble logget ut av tjeneren), skal de verken få den flettet inn eller lagret i sitt navn.
 const pendingKey = (bookId, userId) => `book:${bookId}:pending:${userId ?? 'ukjent'}`;
-// En kopi brukeren er spurt om, men ikke har svart på. Den ligger for seg selv, så økta –
-// som speiler sitt eget ulagrede arbeid til pendingKey og rydder når alt er lagret – aldri
-// kan slette den. Bare et svar gjør det (se resolveOffer).
+// Kopier brukeren er spurt om, men ikke har svart på (en liste, nyeste først). De ligger for
+// seg selv, så økta – som speiler sitt eget ulagrede arbeid til pendingKey og rydder når alt
+// er lagret – aldri kan slette dem. Bare et svar gjør det, én kopi om gangen (se resolveOffer).
 const offerKey = (bookId, userId) => `book:${bookId}:offer:${userId ?? 'ukjent'}`;
 // Utgaven før kopien fikk eier. Den kan ikke knyttes til noen, så den ryddes bort.
 const legacyKey = (bookId) => `book:${bookId}:pending`;
@@ -59,11 +59,11 @@ function sameSaved(sent, onServer) {
 }
 
 /**
- * En lagret kopi (under `key`) som et dokument basert på serverens versjon – eller null.
+ * En lagret kopi som et dokument basert på serverens versjon – eller null når det ikke er
+ * noe å hente fram (lagringen kom fram likevel, eller kopien lar seg ikke lese).
  * `asked`: brukeren er spurt om den før, og skal spørres igjen.
  */
-function readCopy(key, book, now, asked = false) {
-  const stored = getPref(key);
+function readStored(stored, book, now, asked = false) {
   if (!stored || typeof stored !== 'object' || !stored.mine || !stored.base) return null;
   try {
     const mine = validateDoc(stored.mine);
@@ -73,10 +73,7 @@ function readCopy(key, book, now, asked = false) {
     const sent = Array.isArray(stored.sent) ? stored.sent.map((doc) => validateDoc(doc)) : [];
     const result = same ? { doc: mine, lost: 0, replaced: false } : merge3(validateDoc(stored.base), mine, book.doc, sent);
     // Kom lagringen fram likevel (siden ble lukket mens svaret var på vei), er det ingenting å hente.
-    if (sameDoc(result.doc, book.doc)) {
-      setPref(key, null);
-      return null;
-    }
+    if (sameDoc(result.doc, book.doc)) return null;
     const at = Number(stored.at) || 0;
     // Samme versjon: kopien er bare mitt eget arbeid oppå det som er lagret, og trygg å
     // hente fram. Ellers har andre lagret siden – da spør vi når flettingen ville tatt
@@ -88,22 +85,50 @@ function readCopy(key, book, now, asked = false) {
     const replaced = Boolean(result.replaced) || stored.replaced === true;
     return { doc: result.doc, lost, replaced, at, ask };
   } catch {
-    setPref(key, null);
     return null;
   }
 }
 
+/** Kopien økta speiler sitt ulagrede arbeid til (pendingKey) – eller null. Det som ikke er noe å hente fram, ryddes bort. */
+function readCopy(key, book, now) {
+  const stored = getPref(key);
+  const copy = readStored(stored, book, now);
+  if (!copy && stored !== null) setPref(key, null);
+  return copy;
+}
+
 /**
- * To kopier som begge venter på svar, som én. Begge er alt flettet inn i boka slik den er nå
- * (`doc`). Den nyeste flettes oppå den eldste, så det nyeste gjelder der begge har endret det
- * samme. Det som ikke kom med underveis, telles.
+ * Kopiene brukeren er spurt om, men ikke har svart på (offerKey), nyeste først. Hver har med
+ * seg det som ligger lagret (`stored`), så den kan tas bort alene når den er besvart.
+ */
+function readOffers(bookId, userId, book, now) {
+  const key = offerKey(bookId, userId);
+  const stored = getPref(key);
+  const list = Array.isArray(stored) ? stored : stored ? [stored] : [];
+  const offers = [];
+  for (const value of list) {
+    const copy = readStored(value, book, now, true);
+    if (copy) offers.push({ ...copy, stored: value });
+  }
+  if (offers.length < list.length) setPref(key, offers.length > 0 ? offers.map((copy) => copy.stored) : null);
+  return offers;
+}
+
+/**
+ * Den nye kopien flettet oppå en som alt venter på svar, som én – eller null når det ikke
+ * går uten tap. Begge er alt flettet inn i boka slik den er nå (`doc`), og det nyeste gjelder
+ * der begge har endret det samme. Men har den eldste slettet en side den nye har endret, eller
+ * laget et nytt forslag (nye sider), ville det brukeren gjorde sist, falt bort. Og er den nye
+ * et nytt forslag, ville den eldstes sider forsvunnet uten å bli telt. Da spørres det om hver
+ * for seg (se resolveOffer).
  */
 function combineCopies(older, newer, doc) {
   const both = merge3(doc, newer.doc, older.doc);
+  if (both.lost > 0 || both.replaced) return null;
   return {
     doc: both.doc,
-    lost: older.lost + newer.lost + both.lost,
-    replaced: older.replaced || newer.replaced || Boolean(both.replaced),
+    lost: older.lost + newer.lost,
+    replaced: older.replaced || newer.replaced,
     at: Math.min(older.at, newer.at),
     ask: true,
   };
@@ -135,12 +160,12 @@ function storeOffer(bookId, userId, value) {
 /**
  * Det som lå ulagret fra sist, som et dokument basert på serverens versjon – eller null.
  * `ask`: kopien skal ikke tas i bruk uten at brukeren sier ja (se over). En kopi som
- * venter på svar, går foran.
+ * venter på svar, går foran (den nyeste, når det er flere).
  * @returns {{ doc: object, lost: number, replaced: boolean, at: number, ask: boolean } | null}
  */
 export function readPending(bookId, book, userId, now = Date.now()) {
   setPref(legacyKey(bookId), null);
-  return readCopy(offerKey(bookId, userId), book, now, true) ?? readCopy(pendingKey(bookId, userId), book, now);
+  return readOffers(bookId, userId, book, now)[0] ?? readCopy(pendingKey(bookId, userId), book, now);
 }
 
 /**
@@ -190,23 +215,26 @@ export class EditorSession {
 
     setPref(legacyKey(this.bookId), null);
     const now = Date.now();
-    const offered = readCopy(offerKey(this.bookId, userId), book, now, true);
+    const offers = readOffers(this.bookId, userId, book, now);
     const restored = readCopy(pendingKey(this.bookId, userId), book, now);
     // Kopien hentes fram som et vanlig angresteg oppå den lagrede boka: «Angre» tar den bort igjen.
     const quiet = restored && !restored.ask ? restored : null;
     // En kopi det må spørres om, flyttes ut av økta sin egen plass før økta begynner å
     // speile – ellers ville den blitt slettet idet økta rydder etter seg (alt er jo lagret).
     // Venter det alt en kopi på svar (brukeren gikk fra spørsmålet sist og redigerte videre
-    // uten at det ble lagret), slås de to sammen. Den eldste ble aldri hentet fram, så den
-    // nye har ikke endringene dens i seg – og ingen av dem skal forsvinne uten at brukeren
-    // er spurt. Den sammenslåtte bygger på boka slik den er nå.
-    let offer = offered;
+    // uten at det ble lagret), har den nye ikke endringene i den i seg – og ingen av dem skal
+    // forsvinne uten at brukeren er spurt. Lar de seg slå sammen uten tap, spørres det én gang;
+    // ellers legges den nye først, og det spørres om hver for seg.
     if (restored?.ask) {
-      offer = offered ? combineCopies(offered, restored, book.doc) : restored;
-      const value = offered
-        ? { baseVersion: book.version, base: book.doc, mine: offer.doc, at: offer.at, userId, lost: offer.lost, replaced: offer.replaced }
-        : getPref(pendingKey(this.bookId, userId));
-      storeOffer(this.bookId, userId, value);
+      const joined = offers.length > 0 ? combineCopies(offers[0], restored, book.doc) : null;
+      if (joined) {
+        // Den sammenslåtte bygger på boka slik den er nå.
+        const stored = { baseVersion: book.version, base: book.doc, mine: joined.doc, at: joined.at, userId, lost: joined.lost, replaced: joined.replaced };
+        offers[0] = { ...joined, stored };
+      } else {
+        offers.unshift({ ...restored, stored: getPref(pendingKey(this.bookId, userId)) });
+      }
+      storeOffer(this.bookId, userId, offers.map((copy) => copy.stored));
     }
     const history = createHistory(book.doc);
     this.state = {
@@ -222,9 +250,9 @@ export class EditorSession {
     };
     this.set({});
     if (quiet) this.schedule(300);
-    /** En kopi brukeren må svare på før den tas i bruk. */
-    this.offer = offer ? { ...offer, base: book.doc } : null;
-    if (this.offer) setTimeout(() => this.resolveOffer(), 0);
+    /** Kopier brukeren må svare på før de tas i bruk, nyeste først. */
+    this.offers = offers.map((copy) => ({ ...copy, base: book.doc }));
+    if (this.offers.length > 0) setTimeout(() => this.resolveOffer(), 0);
 
     this.onHidden = () => {
       if (document.visibilityState === 'hidden') {
@@ -304,38 +332,47 @@ export class EditorSession {
     this.set({ notice: null, restored: false });
   }
 
-  /** Spør om den ulagrede kopien fra sist skal hentes fram (se readPending). */
+  /**
+   * Spør om de ulagrede kopiene fra sist skal hentes fram (se readPending) – én om gangen,
+   * nyeste først. Hver som hentes fram, blir sitt eget angresteg.
+   */
   async resolveOffer() {
-    const offer = this.offer;
-    this.offer = null;
-    if (!offer || this.disposed) return;
-    const who = this.updatedBy;
-    const info = {
-      name: who?.name || 'Noen andre',
-      self: Boolean(who && this.userId && who.id === this.userId),
-      at: offer.at,
-      replaced: offer.replaced,
-      lost: offer.lost,
-    };
-    const choice = this.askRestore ? await this.askRestore(info) : 'later';
-    // Editoren ble lukket mens spørsmålet sto åpent: kopien ligger der neste gang.
-    if (this.disposed) return;
+    const offers = this.offers;
+    this.offers = [];
     const key = offerKey(this.bookId, this.userId);
-    if (choice === 'theirs') {
-      // Brukeren valgte uttrykkelig den lagrede boka: kopien skal ikke spørres om igjen.
-      setPref(key, null);
-      return;
+    for (const [i, offer] of offers.entries()) {
+      if (this.disposed) return;
+      const who = this.updatedBy;
+      const info = {
+        name: who?.name || 'Noen andre',
+        self: Boolean(who && this.userId && who.id === this.userId),
+        at: offer.at,
+        replaced: offer.replaced,
+        lost: offer.lost,
+      };
+      const choice = this.askRestore ? await this.askRestore(info) : 'later';
+      // Editoren ble lukket mens spørsmålet sto åpent: kopiene ligger der neste gang.
+      if (this.disposed) return;
+      // Ikke svart (Escape, tilbake, trykk utenfor): spørsmålet kommer igjen neste gang – for
+      // denne og dem som står igjen.
+      if (choice !== 'mine' && choice !== 'theirs') return;
+      // Svaret gjelder bare denne kopien. De andre venter fortsatt på sitt.
+      const rest = offers.slice(i + 1).map((copy) => copy.stored);
+      if (choice === 'mine') {
+        // Flettingen ble gjort mot boka slik den var da editoren åpnet. Har brukeren rukket å
+        // endre noe (eller hentet fram en kopi til, eller noe er lagret) i mellomtiden, flettes
+        // kopien inn i det som gjelder nå – og det som ikke kom med da, telles også.
+        const merged = this.state.doc === offer.base ? { doc: offer.doc, lost: 0 } : merge3(offer.base, offer.doc, this.state.doc);
+        this.edit(merged.doc);
+        // Nå er kopien en del av økta, og speiles som annet ulagret arbeid til den er lagret.
+        this.mirror();
+        const lost = offer.lost + merged.lost;
+        this.set({ restored: true, notice: lost > 0 ? { ...info, lost } : null });
+      }
+      // Besvart: kopien er nå en del av økta, eller brukeren valgte uttrykkelig den lagrede
+      // boka («Behold boka slik den er»). Den skal ikke spørres om igjen.
+      setPref(key, rest.length > 0 ? rest : null);
     }
-    // Ikke svart (Escape, tilbake, trykk utenfor): spørsmålet kommer igjen neste gang.
-    if (choice !== 'mine') return;
-    // Flettingen ble gjort mot boka slik den var da editoren åpnet. Har brukeren rukket å
-    // endre noe (eller noe er lagret) i mellomtiden, flettes kopien inn i det som gjelder nå.
-    const doc = this.state.doc === offer.base ? offer.doc : merge3(offer.base, offer.doc, this.state.doc).doc;
-    this.edit(doc);
-    // Nå er kopien en del av økta, og speiles som annet ulagret arbeid til den er lagret.
-    this.mirror();
-    setPref(key, null);
-    this.set({ restored: true, notice: offer.lost > 0 ? { ...info, lost: offer.lost } : null });
   }
 
   changed() {
